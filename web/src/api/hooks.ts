@@ -1,0 +1,188 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, ApiError } from './client'
+import type { Job } from './types'
+
+export function toError(e: unknown): ApiError {
+  return e instanceof ApiError
+    ? e
+    : new ApiError(0, 'unexpected', e instanceof Error ? e.message : 'Something went wrong.')
+}
+
+export interface Resource<T> {
+  data: T | undefined
+  error: ApiError | undefined
+  loading: boolean
+  reload: () => void
+}
+
+interface Loaded<T> {
+  key: string
+  path: string
+  data?: T
+  error?: ApiError
+}
+
+/** Loads a path. Passing null loads nothing. */
+export function useResource<T>(path: string | null): Resource<T> {
+  const [turn, setTurn] = useState(0)
+  const [state, setState] = useState<Loaded<T>>()
+  const key = `${turn} ${path}`
+  useEffect(() => {
+    if (path === null) return
+    const stop = new AbortController()
+    api<T>(path, { signal: stop.signal }).then(
+      (data) => {
+        if (!stop.signal.aborted) setState({ key, path, data })
+      },
+      (e: unknown) => {
+        if (!stop.signal.aborted) setState({ key, path, error: toError(e) })
+      },
+    )
+    return () => stop.abort()
+  }, [path, key])
+  // A reload keeps the old data on screen, so forms on the page keep their state.
+  const current = state?.key === key || (state?.path === path && state?.data) ? state : undefined
+  return {
+    data: current?.data,
+    error: current?.error,
+    loading: path !== null && current === undefined,
+    reload: useCallback(() => setTurn((n) => n + 1), []),
+  }
+}
+
+export interface Pages<R> {
+  rows: R[]
+  total: number | undefined
+  error: ApiError | undefined
+  loading: boolean
+  more: (() => void) | undefined
+  reload: () => void
+}
+
+/** Loads a list page by page. pick extracts the rows and the next position. */
+export function usePages<T, R>(
+  path: string,
+  pick: (reply: T) => { rows: R[] | null; next: string | number; total?: number },
+): Pages<R> {
+  const [turn, setTurn] = useState(0)
+  const key = `${turn} ${path}`
+  const [state, setState] = useState<{
+    key: string
+    rows: R[]
+    next: string
+    total?: number | undefined
+    error?: ApiError | undefined
+  }>()
+  const [at, setAt] = useState({ key, next: '' })
+  const picker = useRef(pick)
+  useEffect(() => {
+    picker.current = pick
+  })
+  const next = at.key === key ? at.next : ''
+  useEffect(() => {
+    const stop = new AbortController()
+    api<T>(path.replace('{next}', encodeURIComponent(next)), { signal: stop.signal }).then(
+      (reply) => {
+        if (stop.signal.aborted) return
+        const p = picker.current(reply)
+        setState((old) => ({
+          key,
+          rows: next !== '' && old?.key === key ? [...old.rows, ...(p.rows ?? [])] : (p.rows ?? []),
+          next: p.next ? String(p.next) : '',
+          total: p.total,
+        }))
+      },
+      (e: unknown) => {
+        if (!stop.signal.aborted)
+          setState((old) => ({
+            key,
+            rows: old?.key === key ? old.rows : [],
+            next: '',
+            error: toError(e),
+          }))
+      },
+    )
+    return () => stop.abort()
+  }, [path, key, next])
+  const now = state?.key === key ? state : undefined
+  return {
+    rows: now?.rows ?? [],
+    total: now?.total,
+    error: now?.error,
+    loading: now === undefined,
+    more: now?.next ? () => setAt({ key, next: now.next }) : undefined,
+    reload: useCallback(() => setTurn((n) => n + 1), []),
+  }
+}
+
+export interface JobControl {
+  job: Job | undefined
+  error: ApiError | undefined
+  running: boolean
+  start: (path: string, body: unknown) => void
+  cancel: () => void
+  clear: () => void
+}
+
+/** Starts background work and follows it until it ends. */
+export function useJob(onDone?: (job: Job) => void, interval = 400): JobControl {
+  const [job, setJob] = useState<Job>()
+  const [error, setError] = useState<ApiError>()
+  const [sending, setSending] = useState(false)
+  const upload = useRef<AbortController>(undefined)
+  const done = useRef(onDone)
+  useEffect(() => {
+    done.current = onDone
+  })
+  useEffect(() => () => upload.current?.abort(), [])
+
+  const id = job?.id
+  const active = job?.state === 'running'
+  useEffect(() => {
+    if (!id || !active) return
+    let stopped = false
+    let timer: number | undefined
+    const poll = async () => {
+      try {
+        const j = await api<Job>(`jobs/${id}`)
+        if (stopped) return
+        setJob(j)
+        if (j.state === 'succeeded') done.current?.(j)
+        if (j.state === 'failed' && j.error)
+          setError(new ApiError(0, j.error.code, j.error.message))
+        if (j.state === 'running') timer = window.setTimeout(() => void poll(), interval)
+      } catch (e) {
+        if (stopped) return
+        setError(toError(e))
+        setJob(undefined)
+      }
+    }
+    timer = window.setTimeout(() => void poll(), interval / 4)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+    }
+  }, [id, active, interval])
+
+  const start = useCallback((path: string, body: unknown) => {
+    const stop = new AbortController()
+    upload.current = stop
+    setError(undefined)
+    setJob(undefined)
+    setSending(true)
+    api<Job>(path, { method: 'POST', body, signal: stop.signal })
+      .then(setJob, (e: unknown) => {
+        if (!stop.signal.aborted) setError(toError(e))
+      })
+      .finally(() => setSending(false))
+  }, [])
+  const cancel = useCallback(() => {
+    upload.current?.abort()
+    if (id) api(`jobs/${id}`, { method: 'DELETE' }).catch((e: unknown) => setError(toError(e)))
+  }, [id])
+  const clear = useCallback(() => {
+    setJob(undefined)
+    setError(undefined)
+  }, [])
+  return { job, error, running: sending || active, start, cancel, clear }
+}

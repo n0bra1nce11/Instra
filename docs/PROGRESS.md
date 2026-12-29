@@ -19,7 +19,9 @@ Updated 2026-12-29. Branch `feat/v1`; local commits only.
 | Review gate A | partly done | findings 1, 4, 6, 11, 12, 18, 19 and 20 fixed; analyser findings held, see below |
 | 14 Local server | done | sessions, host and origin checks, jobs, uploads |
 | 15 API | done | `docs/API.md` still to write |
-| 16–19 Web workspace | open | toolchain installed |
+| 16–18 Web workspace | done | ten pages, 57 component and page tests |
+| 19 Browser tests | done | 12 Playwright tests, axe in both themes, widths 360, 768 and 1440 |
+| Review gate C | open | |
 | 20 Benchmarks | open | |
 | 21 Security and dependency review | open | |
 | 22 Packaging and acceptance | open | |

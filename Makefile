@@ -2,7 +2,7 @@ SHELL := /bin/bash
 VERSION ?= $(shell sed -n 's/^var Version = "\(.*\)"/\1/p' internal/version/version.go)
 COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -s -w -buildid= -X github.com/n0bra1nce11/instra/internal/version.Commit=$(COMMIT)
-GOFILES := cmd internal
+GOFILES := cmd internal scripts
 
 .PHONY: check fmt-check vet test race web-check web build e2e bench fuzz audit release smoke clean
 
