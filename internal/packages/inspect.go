@@ -18,6 +18,7 @@ import (
 
 	"github.com/n0bra1nce11/instra/internal/analyzer"
 	"github.com/n0bra1nce11/instra/internal/evidence"
+	"github.com/n0bra1nce11/instra/internal/pathinfo"
 	"github.com/n0bra1nce11/instra/internal/sanitize"
 )
 
@@ -489,9 +490,6 @@ func (i *inspection) buffer() []byte {
 	return i.buf
 }
 
-// Directories where Debian packages normally place executables.
-var usualExecutableDirs = []string{"/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/", "/usr/games/", "/usr/lib/", "/usr/libexec/", "/lib/", "/usr/share/", "/etc/init.d/", "/etc/cron", "/etc/kernel/", "/etc/network/"}
-
 func (i *inspection) fileEvidence(f File, raw string, h *tar.Header, safe bool) {
 	if len(f.Issues) > 0 {
 		i.declareFile("package.unsafe_entry", "path", f.Path, map[string]string{"issue": strings.Join(f.Issues, "; "), "type": f.Type},
@@ -501,16 +499,16 @@ func (i *inspection) fileEvidence(f File, raw string, h *tar.Header, safe bool) 
 		return map[string]string{"effect": "create", "mode": f.Mode, "type": f.Type}
 	}
 	if safe {
-		for _, c := range analyzer.PathCategories(raw) {
+		for _, c := range pathinfo.Categories(raw) {
 			explanation, relevance := analyzer.Describe(c)
 			explanation = "The package installs this file. " + explanation
-			if u := analyzer.UnitName(raw); c == "service.register" {
+			if u := pathinfo.UnitName(raw); c == "service.register" {
 				i.declareFile(c, "unit", text(u, 256), at(), explanation, relevance)
 			} else {
 				i.declareFile(c, "path", f.Path, at(), explanation, relevance)
 			}
 		}
-		if f.Executable && !slices.ContainsFunc(usualExecutableDirs, func(d string) bool { return strings.HasPrefix(raw, d) }) {
+		if f.Executable && !pathinfo.UsualExecutable(raw) {
 			i.declareFile("file.executable", "path", f.Path, at(), "The package installs an executable outside the usual program directories.", "Programs in unusual places are easier to overlook.")
 		}
 	}
