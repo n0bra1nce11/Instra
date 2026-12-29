@@ -62,6 +62,7 @@ Every statement Instra makes is an evidence item. The Go type is
 ## Path text
 
 Paths are bytes, not text. `subject.value` holds a reversible escape: control
-characters, invalid UTF-8, bidirectional marks and backslashes appear as `\xNN`.
+characters and invalid UTF-8 appear as `\xNN`, invisible and bidirectional
+characters as `\uNNNN` or `\UNNNNNNNN`, and a backslash as `\\`.
 If redaction changed a path, `attributes.redacted` is `true` and it cannot be
 reversed.

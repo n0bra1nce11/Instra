@@ -25,6 +25,8 @@ var allowed = map[string][]string{
 	"internal/snapshot":    {"internal/sanitize", "internal/platform"},
 	"internal/diff":        {"internal/evidence", "internal/sanitize", "internal/pathinfo", "internal/snapshot"},
 	"internal/correlation": {"internal/evidence", "internal/sanitize", "internal/pathinfo", "internal/snapshot", "internal/diff"},
+	"internal/auth":        {},
+	"internal/webui":       {},
 	"internal/config":      {},
 	"internal/assessment":  {"internal/analyzer", "internal/evidence", "internal/packages", "internal/rules", "internal/snapshot"},
 	"internal/storage":     {"internal/assessment", "internal/diff", "internal/evidence", "internal/rules", "internal/sanitize", "internal/snapshot"},
