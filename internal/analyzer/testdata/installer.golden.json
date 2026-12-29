@@ -694,14 +694,14 @@
       "explanation": "Could download from this address.",
       "relevance": "Downloaded content was not part of this analysis and can change at any time.",
       "related": [
-        "ev-b1e48b12964c126d"
+        "ev-93eae2920430585e"
       ],
       "attributes": {
         "tool": "curl"
       }
     },
     {
-      "id": "ev-b1e48b12964c126d",
+      "id": "ev-93eae2920430585e",
       "class": "PREDICTED",
       "category": "dynamic.command",
       "source": {
@@ -728,7 +728,8 @@
         "ev-3a0c25b31867fdc2"
       ],
       "attributes": {
-        "input": "pipeline"
+        "input": "pipeline",
+        "input_source": "download"
       }
     },
     {

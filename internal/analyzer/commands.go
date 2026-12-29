@@ -292,8 +292,9 @@ func (w *walker) invoke(name string, args []word, sc scope) {
 
 func (w *walker) linkDownloads(i, from, to int) {
 	for j := from; j < to && j < len(w.ev); j++ {
-		if w.ev[j].Category == "net.download" {
+		if w.ev[j].Category == "net.download" && i >= 0 {
 			w.link(i, j)
+			w.ev[i].Attributes["input_source"] = "download"
 		}
 	}
 }
