@@ -21,3 +21,8 @@ what it costs if the choice is wrong.
 | 13 | At most 100,000 evidence items are stored per assessment, plus any that findings cite | Bounds memory and disk; the total is reported as incomplete | Very large comparisons are not listed fully |
 | 14 | Pruning removes assessments beyond the newest N **and** older than the age | The cautious reading when both are given | Less is deleted than expected |
 | 15 | Reports list at most 2,000 evidence items in HTML and Markdown and say how many are left out | Browsers struggle with larger tables; JSON has everything | Readers must use JSON |
+| 16 | Gaps that both snapshots share become `coverage.limited` evidence but do not count for `--strict` | ARCHITECTURE §12 excludes equal denials; staying silent about them would hide missing evidence | Users must read the UNKNOWN items |
+| 17 | A change to another property of a path or unit is neither a match nor a contradiction | A write says nothing about mode, and a chmod says nothing about content | Fewer `conflicting` results |
+| 18 | Units other than service, socket, timer and path are `insufficient`, not collected | Mounts, scopes and slices change constantly during normal use | Enabling a mount or target cannot be confirmed |
+| 19 | Reports replace the user and host name where they stand alone, if they have at least three letters | Names also appear inside paths | A short name, or `root`, stays visible |
+| 20 | ESLint's cache packages are pinned below their newest release | The newest ones need Node 22, and the project supports Node 20 | Unpin when Node 20 support ends |

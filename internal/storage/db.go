@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strconv"
 	"syscall"
+	"time"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -130,6 +131,13 @@ func Open(ctx context.Context, dir string, l Limits) (*Store, error) {
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
+	// Creating and upgrading the database is serialised between processes,
+	// because SQLite can refuse to wait while the journal mode changes.
+	unlock, err := lockDir(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	s := &Store{dir: dir, max: l.MaxBytes}
 	if s.max <= 0 {
 		s.max = defaultMaxSize
@@ -146,6 +154,29 @@ func Open(ctx context.Context, dir string, l Limits) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+func lockDir(ctx context.Context, dir string) (unlock func(), err error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	for start := time.Now(); ; {
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) || time.Since(start) > 10*time.Second {
+			f.Close()
+			return nil, fmt.Errorf("another Instra process is starting; try again: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			f.Close()
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
 
 func connect(path string, limit int64, conns int) (*sql.DB, error) {

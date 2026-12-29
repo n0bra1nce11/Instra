@@ -559,3 +559,25 @@ func TestOverviewAndCounts(t *testing.T) {
 		t.Errorf("%+v %v", c, err)
 	}
 }
+
+func TestSimultaneousFirstStart(t *testing.T) {
+	t.Parallel()
+	for range 40 {
+		d := filepath.Join(t.TempDir(), "state")
+		errs := make(chan error, 4)
+		for range cap(errs) {
+			go func() {
+				s, err := Open(ctx, d, Limits{})
+				if err == nil {
+					err = s.Close()
+				}
+				errs <- err
+			}()
+		}
+		for range cap(errs) {
+			if err := <-errs; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

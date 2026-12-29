@@ -156,7 +156,7 @@ func InspectReader(ctx context.Context, r io.ReaderAt, size int64, l Limits) (Pa
 		return Package{}, err
 	}
 	betweenPasses()
-	i := &inspection{ctx: ctx, limits: l, budget: &budget{ctx, l.DecompressedBytes}, seen: map[string]bool{}, scripts: map[string][]byte{}}
+	i := &inspection{ctx: ctx, limits: l, budget: &budget{ctx, l.DecompressedBytes}, seen: map[string]bool{}, scripts: map[string][]byte{}, unread: map[string]string{}, logical: budget{ctx, l.DecompressedBytes}}
 	i.p.SHA256, i.p.Size = hex.EncodeToString(h.Sum(nil)), size
 	if err := i.run(r, size); err != nil {
 		return Package{}, err
@@ -168,6 +168,8 @@ type inspection struct {
 	ctx       context.Context
 	limits    Limits
 	budget    *budget
+	logical   budget            // sizes of unpacked entries, which can exceed the archive for sparse files
+	unread    map[string]string // control files that could not be read, and why
 	p         Package
 	control   []byte
 	scripts   map[string][]byte
@@ -221,7 +223,7 @@ func (i *inspection) run(r io.ReaderAt, size int64) error {
 	if i.control == nil {
 		return malformed("the control file is missing")
 	}
-	fields, err := parseControl(i.control)
+	fields, err := parseControl(i.ctx, i.control)
 	if err != nil {
 		return err
 	}
@@ -272,7 +274,7 @@ func (i *inspection) tar(r io.Reader, suffix string, b *budget, entry func(*tar.
 			return fmt.Errorf("%w: file names use too much memory", ErrLimit)
 		}
 		// Sparse entries expand while being read, so logical bytes count too.
-		if err := entry(h, bounded{t, b}); err != nil {
+		if err := entry(h, bounded{t, &i.logical}); err != nil {
 			return decodeError(i.ctx, err)
 		}
 	}
@@ -286,23 +288,29 @@ func (i *inspection) tar(r io.Reader, suffix string, b *budget, entry func(*tar.
 var scriptNames = []string{"preinst", "postinst", "prerm", "postrm", "config"}
 
 func (i *inspection) controlEntry(h *tar.Header, r io.Reader) error {
-	name := strings.TrimPrefix(h.Name, "./")
+	name := strings.TrimPrefix(path.Clean("/"+h.Name), "/")
 	if name == "" || h.Typeflag == tar.TypeDir {
 		return nil
 	}
 	shown, _ := sanitize.Path(name)
 	i.p.ControlFiles = append(i.p.ControlFiles, shown)
-	if h.Typeflag != tar.TypeReg {
+	script := slices.Contains(scriptNames, name)
+	if !script && name != "control" && name != "conffiles" {
 		return nil
 	}
-	want := slices.Contains(scriptNames, name) || name == "control" || name == "conffiles"
-	if !want {
+	delete(i.unread, name) // as when unpacking, the last entry wins
+	if t := h.Typeflag; t != tar.TypeReg && t != tar.TypeCont && t != tar.TypeGNUSparse {
+		// The package manager may still use it, so it must not go unnoticed.
+		i.unread[name] = "it is stored as a link or special file"
+		if script {
+			i.scripts[name] = nil
+		}
 		return nil
 	}
 	limit := int64(maxControl)
 	if h.Size > limit {
-		if slices.Contains(scriptNames, name) {
-			i.scripts[name] = nil // reported as not analysed
+		if script {
+			i.scripts[name], i.unread[name] = nil, "it is too large"
 			return nil
 		}
 		return fmt.Errorf("%w: control file %s is too large", ErrLimit, shown)
@@ -338,6 +346,7 @@ func (i *inspection) controlEntry(h *tar.Header, r io.Reader) error {
 }
 
 func text(s string, limit int) string {
+	s = sanitize.Clip(s, 4*limit) // bounds the work; the rest would be cut below anyway
 	lines := strings.Split(sanitize.Redact(s), "\n")
 	for n := range lines {
 		lines[n] = sanitize.Terminal(lines[n])
@@ -498,21 +507,22 @@ func (i *inspection) fileEvidence(f File, raw string, h *tar.Header, safe bool) 
 	at := func() map[string]string {
 		return map[string]string{"effect": "create", "mode": f.Mode, "type": f.Type}
 	}
-	if safe {
-		for _, c := range pathinfo.Categories(raw) {
-			explanation, relevance := analyzer.Describe(c)
-			explanation = "The package installs this file. " + explanation
-			if u := pathinfo.UnitName(raw); c == "service.register" {
-				a := at()
-				a["manager"] = pathinfo.UnitManager(raw)
-				i.declareFile(c, "unit", text(u, 256), a, explanation, relevance)
-			} else {
-				i.declareFile(c, "path", f.Path, at(), explanation, relevance)
-			}
+	if !safe { // classify where a careless unpacker would put it
+		raw = path.Clean("/" + raw)
+	}
+	for _, c := range pathinfo.Categories(raw) {
+		explanation, relevance := analyzer.Describe(c)
+		explanation = "The package installs this file. " + explanation
+		if u := pathinfo.UnitName(raw); c == "service.register" {
+			a := at()
+			a["manager"], a["effect"] = pathinfo.UnitManager(raw), pathinfo.UnitEffect(raw)
+			i.declareFile(c, "unit", text(u, 256), a, explanation, relevance)
+		} else {
+			i.declareFile(c, "path", f.Path, at(), explanation, relevance)
 		}
-		if f.Executable && !pathinfo.UsualExecutable(raw) {
-			i.declareFile("file.executable", "path", f.Path, at(), "The package installs an executable outside the usual program directories.", "Programs in unusual places are easier to overlook.")
-		}
+	}
+	if f.Executable && !pathinfo.UsualExecutable(raw) {
+		i.declareFile("file.executable", "path", f.Path, at(), "The package installs an executable outside the usual program directories.", "Programs in unusual places are easier to overlook.")
 	}
 	var special []string
 	if h.Mode&0o4000 != 0 {
@@ -557,7 +567,7 @@ func (i *inspection) finish() error {
 		opts := i.limits.Script
 		opts.Artifact = p.Name
 		var res analyzer.Result
-		err := fmt.Errorf("%w: maintainer script %s", analyzer.ErrTooLarge, name)
+		err := errors.New(i.unread[name])
 		if body != nil {
 			res, err = analyzer.Analyze(i.ctx, name, body, opts)
 		}
@@ -574,6 +584,11 @@ func (i *inspection) finish() error {
 			scripts = append(scripts, res.Evidence...)
 		}
 		p.Scripts = append(p.Scripts, s)
+	}
+	if why := i.unread["conffiles"]; why != "" {
+		i.ev = append(i.ev, evidence.Evidence{Class: evidence.Unknown, Category: "analysis.unsupported", Source: evidence.Source{Module: "packages", Artifact: p.Name, File: "conffiles"},
+			Subject: evidence.Subject{Kind: "control_file", Value: "conffiles"}, Certainty: evidence.Unresolved, Confidence: evidence.High, Availability: evidence.Unsupported,
+			Explanation: "The list of configuration files could not be read (" + why + ")."})
 	}
 	if i.fileEvCut {
 		i.ev = append(i.ev, evidence.Evidence{Class: evidence.Unknown, Category: "analysis.truncated", Source: evidence.Source{Module: "packages", Artifact: p.Name},

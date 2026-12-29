@@ -142,6 +142,7 @@ func TestDefaultRules(t *testing.T) {
 		{"INS-PRIV-003", mk(O, "file.added", "path", "/etc/sudoers.d/x"), mk(O, "file.added", "path", "/etc/sudoersx")},
 		{"INS-SHELL-001", mk(O, "file.content", "path", "/etc/profile", "implies", "shell.startup"), mk(O, "file.content", "path", "/etc/profile2")},
 		{"INS-SVC-001", enabled, disabled}, {"INS-SVC-001", mk(D, "service.register", "unit", "x", "effect", "create"), mk(P, "service.register", "unit", "x", "effect", "disable")},
+		{"INS-HOOK-001", mk(D, "system.hook", "path", "/etc/ld.so.preload"), mk(O, "file.removed", "path", "/etc/ld.so.preload", "implies", "system.hook")},
 		{"INS-REPO-001", mk(P, "repo.change", "path", "/etc/apt/x"), mk(P, "file.write", "path", "/etc/apt")},
 		{"INS-PERM-001", mk(P, "perm.change", "path", "/x", "mode", "755"), mk(P, "file.write", "path", "/x")},
 		{"INS-PERM-002", mk(P, "perm.change", "path", "/x", "mode", "u+s", "special", "setuid"), mk(P, "perm.change", "path", "/x", "mode", "755")},

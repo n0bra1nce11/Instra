@@ -76,6 +76,22 @@ rules:
     explanation: A service can start automatically and keep running after installation.
     recommendation: Check what the service runs, as which user, and whether you need it to start automatically.
     false_positives: Expected for server software.
+  - id: INS-HOOK-001
+    version: 1
+    title: Files that the system loads by itself
+    category: system-hook
+    level: review
+    confidence: high
+    match:
+      any:
+        - {field: category, equals: system.hook}
+        - all:
+            - {field: class, equals: OBSERVED}
+            - {field: category, in: [file.added, file.content, file.type, file.link, config.added, config.content, config.type, config.link]}
+            - {field: attr.implies, regex: '(^|,)system\.hook(,|$)'}
+    explanation: The system reads or runs such files automatically, for example library preload lists, systemd generators, device rules and desktop autostart entries.
+    recommendation: Read the file and confirm that the software needs it.
+    false_positives: Hardware support packages often install device rules.
   - id: INS-REPO-001
     version: 1
     title: Package sources or signing keys are affected

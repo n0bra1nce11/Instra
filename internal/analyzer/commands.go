@@ -32,6 +32,8 @@ var about = map[string][2]string{
 	"dynamic.command":   {"Runs a command that is only known at run time.", "Static analysis cannot show what this would do."},
 	"process.invoke":    {"Runs another program.", "The behaviour of that program was not analysed."},
 	"script.source":     {"Runs shell code from another file.", "The contents of that file were not analysed."},
+	"access.rules":      {"Could change who may act as administrator.", "These rules decide which users and programs get elevated rights."},
+	"system.hook":       {"Could change a file that the system loads by itself.", "Such files take effect without anyone starting the software."},
 	"account.change":    {"Could change user or group accounts.", "Accounts and group membership grant access."},
 }
 
