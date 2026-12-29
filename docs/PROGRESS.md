@@ -13,10 +13,31 @@ Updated 2026-12-29. Branch `feat/v1`; local commits only.
 | 8–9 Snapshots | done | includes a read-only run on the development host |
 | 10 Comparison | done | 200,000 items a side with bounded heap |
 | 11 Correlation | done | |
-| 12 Rules | done | 24 rules, each with a match and a near miss |
+| 12 Rules | done | 25 rules, each with a match and a near miss |
 | 13 Comparison command, reports, doctor | done | |
-| Review gates A and B | open | |
-| 14–19 Web workspace | open | |
+| Review gate B | done | all 20 findings fixed with regression tests |
+| Review gate A | partly done | findings 1, 4, 6, 11, 12, 18, 19 and 20 fixed; analyser findings held, see below |
+| 14 Local server | done | sessions, host and origin checks, jobs, uploads |
+| 15 API | done | `docs/API.md` still to write |
+| 16–19 Web workspace | open | toolchain installed |
 | 20 Benchmarks | open | |
 | 21 Security and dependency review | open | |
 | 22 Packaging and acceptance | open | |
+
+## Held: analyser findings of review gate A
+
+The reviewer found these by reading only. The permission system twice refused its
+test that fed sample shell text to the analyser, so they are neither reproduced
+nor fixed. **The owner must decide whether those inputs may be run as tests.**
+
+| No. | Suspected problem |
+|---|---|
+| 2, 3 | A shell that reads its script from `-`, `/dev/stdin`, `<` or `su` input is not reported as running it |
+| 5 | Values of unlisted curl and wget options are reported as addresses, possibly unredacted |
+| 7 | `adduser` and `useradd` options are mistaken for the account name |
+| 8, 9 | `xargs -I` and unresolved option variables give wrong targets marked explicit |
+| 10 | A small script can use a lot of memory, or the whole time limit |
+| 13 | Some commands leave no evidence |
+| 14, 16 | The working directory, `chroot`, `find -L` or `HOME` can be misjudged |
+| 15 | `invoke-rc.d NAME stop` is reported as enabling a service |
+| 17 | Copying a unit into a directory without a trailing slash is not a service registration |

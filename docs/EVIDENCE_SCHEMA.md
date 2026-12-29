@@ -36,7 +36,7 @@ Every statement Instra makes is an evidence item. The Go type is
 - **Operations:** `file.write`, `file.remove`, `file.executable`, `dir.create`,
   `perm.change`, `owner.change`, `package.install`, `account.change`,
   `net.download`, `privilege.request`, `service.register`, `schedule.register`,
-  `shell.startup`, `repo.change`, `env.access`, `dynamic.command`,
+  `shell.startup`, `repo.change`, `access.rules`, `system.hook`, `env.access`, `dynamic.command`,
   `process.invoke`, `script.source`.
 - **Packages:** `package.metadata`, `package.dependency`, `package.script`,
   `package.member`, `package.unsafe_entry`.
@@ -44,7 +44,8 @@ Every statement Instra makes is an evidence item. The Go type is
   `config.*` for the same changes in the configuration component,
   `package.added|removed|version|status`, `service.added|removed|state`,
   `socket.added|removed|owner`.
-- **Gaps:** `coverage.changed`, `component.unavailable`, `filesystem.replaced`,
+- **Gaps:** `coverage.changed` (only one snapshot could see it),
+  `coverage.limited` (neither could), `component.unavailable`, `filesystem.replaced`,
   `analysis.syntax`, `analysis.unsupported`, `analysis.truncated`.
 - **Correlation:** `correlation.` followed by the outcome.
 
@@ -53,8 +54,8 @@ Every statement Instra makes is an evidence item. The Go type is
 | Outcome | Meaning |
 |---|---|
 | `consistent` | a difference of the predicted kind was observed |
-| `conflicting` | the subject changed, but in another way |
-| `not_observed` | both snapshots could see the subject, and it did not differ |
+| `conflicting` | the same property has another value, or the subject is gone |
+| `not_observed` | both snapshots could see everything the operation affects, and no such difference exists |
 | `unmatched` | an observed difference that nothing predicted |
 | `insufficient` | the target is unknown, or snapshots cannot show the effect |
 | `incompatible_scope` | at least one snapshot could not see the subject |

@@ -94,19 +94,27 @@ func DecodePath(s string) ([]byte, error) {
 
 const secretName = `(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?)`
 
+// quoted matches one value, quoted or not.
+const quoted = `(?:"[^"]*"|'[^']*'|[^\s'";&|]+)`
+
 var redactions = []struct {
 	re   *regexp.Regexp
 	repl string
 }{
-	{regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`), Marker},
-	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/\s'"@]+@`), "${1}" + Marker + "@"},
-	{regexp.MustCompile(`(?i)((?:proxy-)?authorization\s*:\s*)(?:(?:bearer|basic|token|digest)\s+)?[^\s'"]+`), "${1}" + Marker},
-	{regexp.MustCompile(`(?i)(\b(?:x-)?(?:api-key|auth-token|access-token|private-token)\s*:\s*)[^\s'"]+`), "${1}" + Marker},
+	{regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)`), Marker},
+	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/\s'"?#]+@`), "${1}" + Marker + "@"},
+	{regexp.MustCompile(`(?i)(hooks\.slack\.com/(?:services|workflows)/|discord(?:app)?\.com/api/webhooks/)[^\s'"]+`), "${1}" + Marker},
+	{regexp.MustCompile(`(?i)((?:proxy-)?authorization\s*:\s*)[^\r\n'"]+`), "${1}" + Marker},
+	{regexp.MustCompile(`(?i)(\bx-[a-z0-9-]*(?:key|token|secret|auth)\s*:\s*)[^\s'"]+`), "${1}" + Marker},
 	{regexp.MustCompile(`(?i)([?&][a-z0-9_-]*(?:` + secretName + `|sig|signature|auth|key)=)[^&\s'"#]+`), "${1}" + Marker},
-	{regexp.MustCompile(`(?i)(--?[a-z0-9-]*` + secretName + `(?:=|\s+))("[^"]*"|'[^']*'|[^\s'"]+)`), "${1}" + Marker},
-	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*` + secretName + `[a-z0-9_]*=)("[^"]*"|'[^']*'|[^\s'";&|]+)`), "${1}" + Marker},
-	{regexp.MustCompile(`((?:^|\s)(?:-u|--user)[ =]?['"]?[^\s:'"]+:)[^\s'"]+`), "${1}" + Marker},
-	{regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*)`), Marker},
+	{regexp.MustCompile(`(?i)(--?[a-z0-9-]*(?:` + secretName + `|oauth2-bearer)(?:=|\s+))` + quoted), "${1}" + Marker},
+	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*` + secretName + `[a-z0-9_]*=)` + quoted), "${1}" + Marker},
+	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*_(?:key|pwd|pass|psk)=)("[^"/~$]*"|'[^'/~$]*'|[^\s'"/~$;&|][^\s'";&|]*)`), "${1}" + Marker},
+	{regexp.MustCompile(`(?i)(\b[a-z0-9_-]*` + secretName + `\\?["']?\s*:\s*)(\\"[^"\\]+\\"|"[^"]+"|'[^']+'|[^\s'",;{}\\]+)`), "${1}" + Marker},
+	{regexp.MustCompile(`((?:^|\s)(?:-u|-U|--user|--proxy-user)[ =]?['"]?[^\s:'"]+:)[^\s'"]+`), "${1}" + Marker},
+	{regexp.MustCompile(`(\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump|sshpass)\b[^\n;|&]*?\s-p)[^\s'"]+`), "${1}" + Marker},
+	{regexp.MustCompile(`(\b(?:sshpass|useradd|usermod|(?:docker|podman|helm|oc|az)(?: registry)? login)\b[^\n;|&]*?\s-p[ =]?)` + quoted), "${1}" + Marker},
+	{regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|[sr]k_(?:live|test)_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*)`), Marker},
 }
 
 // Redact removes recognisable secrets. It is best effort: it knows common

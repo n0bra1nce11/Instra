@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -64,7 +65,7 @@ type UI struct {
 	IdleMinutes int    `toml:"idle_minutes" json:"idle_minutes"`
 }
 
-const maxFile = 1 << 20
+const maxFile = 64 << 10
 
 // Default returns the built-in configuration.
 func Default() Config {
@@ -120,7 +121,14 @@ func Load(path string) (Config, error) {
 	case st.Size() > maxFile:
 		return c, fmt.Errorf("the configuration file %s is too large", path)
 	}
-	md, err := toml.NewDecoder(io.LimitReader(f, maxFile)).Decode(&c)
+	raw, err := io.ReadAll(io.LimitReader(f, maxFile))
+	if err != nil {
+		return c, err
+	}
+	if tooDeep(raw) {
+		return c, fmt.Errorf("invalid configuration %s: the settings are nested too deeply", path)
+	}
+	md, err := toml.Decode(string(raw), &c)
 	if err != nil {
 		return c, fmt.Errorf("invalid configuration %s: %w", path, err)
 	}
@@ -132,6 +140,33 @@ func Load(path string) (Config, error) {
 		return c, fmt.Errorf("invalid configuration %s: %w", path, err)
 	}
 	return c, nil
+}
+
+// tooDeep refuses nesting that no real configuration has, because the decoder
+// needs time and memory that grow with the square of the depth.
+func tooDeep(raw []byte) bool {
+	const most = 16
+	depth := 0
+	for line := range strings.Lines(string(raw)) {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, _, _ := strings.Cut(line, "=")
+		if strings.Count(key, ".") > most {
+			return true
+		}
+		for _, r := range line {
+			switch r {
+			case '{', '[':
+				if depth++; depth > most {
+					return true
+				}
+			case '}', ']':
+				depth = max(depth-1, 0)
+			}
+		}
+	}
+	return false
 }
 
 // Validate checks every value.

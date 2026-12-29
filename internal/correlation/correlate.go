@@ -168,7 +168,7 @@ func Correlate(preds []Prediction, d diff.Result, c Context) Result {
 // checkable lists the categories whose effect a snapshot could show.
 func checkable(p Prediction) bool {
 	switch p.Category {
-	case "file.write", "file.remove", "dir.create", "perm.change", "owner.change", "shell.startup", "repo.change", "schedule.register", "service.register", "package.install", "package.metadata", "package.file":
+	case "file.write", "file.remove", "dir.create", "perm.change", "owner.change", "shell.startup", "repo.change", "schedule.register", "service.register", "access.rules", "system.hook", "package.install", "package.metadata", "package.file":
 		return true
 	}
 	return false

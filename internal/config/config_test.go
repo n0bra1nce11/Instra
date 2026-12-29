@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func load(t *testing.T, body string, mode os.FileMode) (Config, error) {
@@ -39,6 +40,15 @@ func TestConfigRejectsUnknownKeysAndNonLoopback(t *testing.T) {
 		"negative": "[storage]\nmax_mib = -1\n", "tiny": "[storage]\nmax_mib = 1\n", "idle": "[ui]\nidle_minutes = 100000\n", "relative root": "[snapshot]\nroots = [\"etc\"]\n", "relative rule": "[rules]\nfiles = [\"r.yaml\"]\n"} {
 		if _, err := load(t, body, 0o600); err == nil {
 			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestNestedConfigIsRefusedQuickly(t *testing.T) {
+	for name, body := range map[string]string{"tables": strings.Repeat("{a=", 12_000), "arrays": "x=" + strings.Repeat("[", 20_000), "keys": strings.Repeat("a.", 20_000) + "a=1", "size": "# " + strings.Repeat("x", 100<<10)} {
+		start := time.Now()
+		if _, err := load(t, body, 0o600); err == nil || time.Since(start) > 200*time.Millisecond {
+			t.Errorf("%s: %v after %s", name, err, time.Since(start))
 		}
 	}
 }

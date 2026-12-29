@@ -3,6 +3,7 @@ package packages
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -17,20 +18,30 @@ var (
 )
 
 // parseControl reads the single paragraph of a control file.
-func parseControl(data []byte) (map[string]string, error) {
+func parseControl(ctx context.Context, data []byte) (map[string]string, error) {
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return nil, malformed("the control file is not valid text")
 	}
 	f := map[string]string{}
 	last := ""
+	var more strings.Builder // continuation lines of the last field
+	flush := func() {
+		if more.Len() > 0 {
+			f[last] += more.String()
+			more.Reset()
+		}
+	}
 	s := bufio.NewScanner(bytes.NewReader(data))
 	s.Buffer(nil, maxControl+1)
-	for s.Scan() {
+	for n := 0; s.Scan(); n++ {
+		if n%1024 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		line := strings.TrimRight(s.Text(), " \t\r")
 		switch {
 		case line == "":
-			last = "" // anything after the paragraph is ignored below
-			if len(f) > 0 {
+			if len(f) > 0 { // anything after the paragraph is ignored
+				flush()
 				return finishControl(f)
 			}
 		case line[0] == ' ' || line[0] == '\t':
@@ -41,7 +52,8 @@ func parseControl(data []byte) (map[string]string, error) {
 			if text == "." {
 				text = ""
 			}
-			f[last] += "\n" + text
+			more.WriteByte('\n')
+			more.WriteString(text)
 		case line[0] == '#':
 		default:
 			name, value, ok := strings.Cut(line, ":")
@@ -52,12 +64,14 @@ func parseControl(data []byte) (map[string]string, error) {
 			if _, dup := f[key]; dup {
 				return nil, malformed("control field %q appears twice", name)
 			}
+			flush()
 			f[key], last = strings.TrimSpace(value), key
 		}
 	}
 	if s.Err() != nil {
 		return nil, malformed("control file line is too long")
 	}
+	flush()
 	return finishControl(f)
 }
 

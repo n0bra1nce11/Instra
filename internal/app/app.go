@@ -19,6 +19,7 @@ import (
 	"github.com/n0bra1nce11/instra/internal/analyzer"
 	"github.com/n0bra1nce11/instra/internal/assessment"
 	"github.com/n0bra1nce11/instra/internal/config"
+	"github.com/n0bra1nce11/instra/internal/evidence"
 	"github.com/n0bra1nce11/instra/internal/packages"
 	"github.com/n0bra1nce11/instra/internal/platform"
 	"github.com/n0bra1nce11/instra/internal/rules"
@@ -173,6 +174,11 @@ func (a *App) debian(ctx context.Context, r *assessment.Assessment, f *os.File) 
 		return fmt.Errorf("%w: %w", ErrArtifact, err)
 	}
 	r.Kind, r.Evidence, r.Limitations = assessment.Package, p.Evidence, p.Limitations
+	for _, e := range p.Evidence {
+		if e.Class == evidence.Unknown && e.Subject.Kind == "control_file" {
+			r.Reasons = append(r.Reasons, "the control file "+e.Subject.Value+" could not be read")
+		}
+	}
 	p.Evidence, p.Limitations = nil, nil
 	r.Package, r.Artifact = &p, &assessment.Artifact{Name: r.Title, Kind: assessment.Package, SHA256: p.SHA256, Size: p.Size}
 	for _, s := range p.Scripts {

@@ -384,5 +384,5 @@ func FuzzInspect(f *testing.F) {
 
 func FuzzControl(f *testing.F) {
 	f.Add([]byte(debtest.Control))
-	f.Fuzz(func(t *testing.T, data []byte) { _, _ = parseControl(data) })
+	f.Fuzz(func(t *testing.T, data []byte) { _, _ = parseControl(context.Background(), data) })
 }

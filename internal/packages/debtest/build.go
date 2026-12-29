@@ -34,6 +34,7 @@ type Spec struct {
 	Compression string // "", "gz", "xz" or "zst"
 	Control     string
 	Scripts     map[string]string // control.tar files besides control
+	ControlTar  []Entry           // further control.tar entries
 	Files       []Entry
 	Before      []Member // inserted before data.tar
 	After       []Member
@@ -135,6 +136,7 @@ func Build(s Spec) []byte {
 			control = append(control, Entry{Name: "./" + n, Body: body, Mode: 0o755})
 		}
 	}
+	control = append(control, s.ControlTar...)
 	m := []Member{{"debian-binary", []byte("2.0\n")}, {"control.tar" + suffix, Compress(s.Compression, Tar(control))}}
 	m = append(m, s.Before...)
 	m = append(m, Member{"data.tar" + suffix, Compress(s.Compression, Tar(s.Files))})
