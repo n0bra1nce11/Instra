@@ -1,0 +1,23 @@
+# Decisions
+
+Decisions made while building V1. The design itself is in
+[ARCHITECTURE.md](ARCHITECTURE.md); this file records what was settled later and
+what it costs if the choice is wrong.
+
+| # | Decision | Why | Cost if wrong |
+|---|---|---|---|
+| 1 | Progress is tracked in `docs/PROGRESS.md`, not in a git-ignored ledger | The owner asked for these files as persistent memory | Slightly noisier history |
+| 2 | Storage (Task 3) was built after the analysers, snapshots and rules | Its schema depends on their final types | None once complete |
+| 3 | A literal variable may be resolved through other literal variables | Installers build paths that way; every step stays literal and unconditional | An `inferred` target could be wrong; it is labelled |
+| 4 | `account.change` is an extra category | Adding a user or group is a distinct, security-relevant operation | None |
+| 5 | `conflicting` is an extra correlation outcome | A changed object that differs from its declaration is not the same as "no match" | None |
+| 6 | The parser's own nesting cap (10,000) is relied on | Measured: 1 MiB nesting patterns finish in under 100 ms with a 256 MiB stack | A pathological script could crash one run |
+| 7 | Evidence is created only for notable package files (cap 2,000); the whole file list still takes part in correlation | A 100,000-file package would bury useful evidence | A file is visible only in the file list |
+| 8 | A dependency is related only if it was added | Dependencies are usually installed already, so "not observed" would be noise | A missing dependency is not pointed out |
+| 9 | No `settings`, `reports`, `comparisons` or `rule_versions` tables | Settings live in the TOML file, reports are rendered on demand, and findings store their rule text and version | A later feature needs a migration |
+| 10 | An existing state directory with wider permissions is refused, not changed | `--state-dir` could name a directory that others need | The user must run `chmod` once |
+| 11 | A group-writable configuration file is accepted only for a user-private group (gid = uid) | That is the default umask on Debian-based systems | A hand-made group with that number could edit it |
+| 12 | A comparison stores a copy of the artifact's evidence | Its findings stay traceable after the artifact's assessment is deleted | More disk space |
+| 13 | At most 100,000 evidence items are stored per assessment, plus any that findings cite | Bounds memory and disk; the total is reported as incomplete | Very large comparisons are not listed fully |
+| 14 | Pruning removes assessments beyond the newest N **and** older than the age | The cautious reading when both are given | Less is deleted than expected |
+| 15 | Reports list at most 2,000 evidence items in HTML and Markdown and say how many are left out | Browsers struggle with larger tables; JSON has everything | Readers must use JSON |

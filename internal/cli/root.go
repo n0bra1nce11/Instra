@@ -7,9 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/spf13/cobra"
 
+	"github.com/n0bra1nce11/instra/internal/platform"
+	"github.com/n0bra1nce11/instra/internal/storage"
 	"github.com/n0bra1nce11/instra/internal/version"
 )
 
@@ -48,11 +51,22 @@ type command struct {
 	configPath, stateDir          string
 	stdin                         io.Reader
 	out, err                      io.Writer
+	store                         *storage.Store
 }
+
+var (
+	geteuid = os.Geteuid
+	newHost = func() platform.Host { return platform.Linux{} }
+)
 
 // Execute runs one command and returns the process exit code.
 func Execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if geteuid() == 0 && !(isolatedTest && os.Getenv("INSTRA_ISOLATED_TEST") == "1") {
+		fmt.Fprintln(stderr, "instra: refusing to run as root. Instra only reads, and it needs no special rights. Run it as your normal user.")
+		return ExitError
+	}
 	c := &command{stdin: stdin, out: stdout, err: stderr}
+	defer c.close()
 	root := c.root()
 	root.SetArgs(args)
 	root.SetIn(stdin)
@@ -102,7 +116,7 @@ Results are evidence, not a verdict: finding nothing does not mean software is s
 	f.BoolVar(&c.noColor, "no-color", false, "disable colour")
 	f.StringVar(&c.configPath, "config", "", "configuration file")
 	f.StringVar(&c.stateDir, "state-dir", "", "state directory")
-	root.AddCommand(c.versionCmd())
+	root.AddCommand(c.inspectCmd(), c.snapshotCmd(), c.diffCmd(), c.historyCmd(), c.assessmentCmd(), c.rulesCmd(), c.reportCmd(), c.doctorCmd(), c.configCmd(), c.versionCmd())
 	return root
 }
 

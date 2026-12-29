@@ -289,3 +289,21 @@ func trim(ev []evidence.Evidence, findings []rules.Finding, limit int) (kept []e
 
 // ErrNoStore is returned when a use case needs the database.
 var ErrNoStore = errors.New("no database is open")
+
+// ItemView is a snapshot item in display-safe form.
+type ItemView struct {
+	Key      string            `json:"key"`
+	Redacted bool              `json:"redacted,omitempty"`
+	State    string            `json:"state"`
+	Attrs    map[string]string `json:"attrs,omitempty"`
+}
+
+// ViewItems converts items for display.
+func ViewItems(items []snapshot.Item) []ItemView {
+	out := make([]ItemView, len(items))
+	for i, x := range items {
+		k, redacted := sanitize.Path(x.Key)
+		out[i] = ItemView{k, redacted, x.State, x.Attrs}
+	}
+	return out
+}
