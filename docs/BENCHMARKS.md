@@ -5,33 +5,34 @@ minute), and `go test ./internal/bench -run '^$' -bench .` for the parsers alone
 
 - Machine: 11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz, 16 threads, 23 GiB memory
 - System: Kali GNU/Linux Rolling, kernel 7.1.5+kali-amd64, file system ext2/ext3
-- Build: instra 1.0.0 (7212ea6adc7f, go1.27.5, linux/amd64), go1.27.5
-- Date: 2026-12-29, load before the run: 2.60 2.75 3.01
+- Build: instra 1.0.0 (2b7088e72c46, go1.27.5, linux/amd64), go1.27.5
+- Date: 2026-12-29, load before the run: 1.66 1.75 2.34
 
-The machine was in normal use. The build is the commit before the final
-documentation, with the same program code.
+The machine was in normal use. Later commits change only documentation. The
+browser time and the real-directory times below were measured shortly before, on
+a build from uncommitted changes, and were not repeated.
 
 ## Results
 
 | Operation | Runs | Median | Fastest | Slowest | Peak memory |
 |---|---:|---:|---:|---:|---:|
 | Start and print the version | 20 | 2 ms | 2 ms | 3 ms | 15 MiB |
-| Inspect a 4 KiB script | 20 | 6 ms | 5 ms | 7 ms | 21 MiB |
-| Inspect a 1 MiB script (size limit) | 5 | 170 ms | 167 ms | 178 ms | 89 MiB |
+| Inspect a 4 KiB script | 20 | 6 ms | 5 ms | 7 ms | 22 MiB |
+| Inspect a 1 MiB script (size limit) | 5 | 170 ms | 166 ms | 173 ms | 94 MiB |
 | Inspect a package with 150 files | 20 | 5 ms | 5 ms | 6 ms | 18 MiB |
-| Inspect a package with 100,000 files | 5 | 755 ms | 739 ms | 778 ms | 113 MiB |
-| Inspect a package with a 256 MiB random payload | 5 | 342 ms | 335 ms | 343 ms | 18 MiB |
-| Inspect and store a 4 KiB script | 10 | 12 ms | 11 ms | 28 ms | 24 MiB |
-| Snapshot of 10,000 files | 5 | 178 ms | 172 ms | 184 ms | 48 MiB |
-| Snapshot of 100,000 files | 3 | 1623 ms | 1620 ms | 1691 ms | 174 MiB |
-| Compare snapshots of 100,000 files with 3,000 changes | 5 | 786 ms | 718 ms | 827 ms | 50 MiB |
-| Export that comparison as json | 5 | 121 ms | 113 ms | 123 ms | 61 MiB |
-| Export that comparison as html | 5 | 146 ms | 124 ms | 147 ms | 58 MiB |
-| Export that comparison as markdown | 5 | 126 ms | 124 ms | 141 ms | 58 MiB |
+| Inspect a package with 100,000 files | 5 | 746 ms | 715 ms | 748 ms | 115 MiB |
+| Inspect a package with a 256 MiB random payload | 5 | 337 ms | 333 ms | 341 ms | 18 MiB |
+| Inspect and store a 4 KiB script | 10 | 12 ms | 11 ms | 26 ms | 24 MiB |
+| Snapshot of 10,000 files | 5 | 173 ms | 166 ms | 187 ms | 46 MiB |
+| Snapshot of 100,000 files | 3 | 1565 ms | 1533 ms | 1569 ms | 215 MiB |
+| Compare snapshots of 100,000 files with 3,000 changes | 5 | 810 ms | 756 ms | 838 ms | 47 MiB |
+| Export that comparison as json | 5 | 122 ms | 118 ms | 130 ms | 63 MiB |
+| Export that comparison as html | 5 | 145 ms | 138 ms | 146 ms | 61 MiB |
+| Export that comparison as markdown | 5 | 144 ms | 134 ms | 170 ms | 61 MiB |
 
 Database growth: 3.0 MiB for each snapshot of 10,000 files, 30.1 MiB for each of 100,000.
 
-Workspace: ready 7 ms after start. Overview API: median 0.4 ms, slowest 1.4 ms of 50. Idle: 26844 kB resident, 0 ms of CPU time in 15 s.
+Workspace: ready 8 ms after start. Overview API: median 0.4 ms, slowest 1.1 ms of 50. Idle: 24224 kB resident, 0 ms of CPU time in 15 s.
 
 The overview page was visible in Chromium 62 ms after navigation (median of 20;
 45 to 73 ms), with three assessments and two snapshots.
@@ -58,7 +59,7 @@ about as long as reading your installed programs once.
 
 Inspecting the package with 100,000 files first took 4,015 ms, and the 1 MiB
 script 713 ms. Most of the time went into redaction patterns that could not
-match. A literal check before each pattern brought this to the values above. The
+match. A literal check before each pattern brought this to about the values above. The
 output is identical (`TestLiteralCheckChangesNothing`, `FuzzRedact`).
 
 ## Targets for later versions
