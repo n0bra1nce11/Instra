@@ -543,3 +543,19 @@ func TestCorruptDatabaseReported(t *testing.T) {
 		t.Fatal("opened garbage")
 	}
 }
+
+func TestOverviewAndCounts(t *testing.T) {
+	t.Parallel()
+	s, _ := fresh(t)
+	for i := range 3 {
+		save(t, s, sample(fmt.Sprint(i), 4))
+	}
+	o, err := s.Overview(ctx)
+	if err != nil || o.Categories["c"] != 3 || o.Levels["review"] != 3 || o.Kinds["script"] != 3 || len(o.Days) != 1 || o.Days[0].Count != 3 {
+		t.Errorf("%+v %v", o, err)
+	}
+	c, err := s.EvidenceCounts(ctx, "assessment-001")
+	if err != nil || c.Class["PREDICTED"] != 4 || c.Category["file.write"] != 4 {
+		t.Errorf("%+v %v", c, err)
+	}
+}

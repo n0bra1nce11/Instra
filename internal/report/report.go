@@ -455,7 +455,13 @@ var css string
 var page = template.Must(template.New("report").Funcs(template.FuncMap{
 	"css": func() template.CSS { return template.CSS(css) }, //nolint:gosec // embedded at build time
 	"csp": func() string {
-		sum := sha256.Sum256([]byte(css))
-		return "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; base-uri 'none'; form-action 'none'"
+		return "default-src 'none'; style-src " + StyleHash() + "; base-uri 'none'; form-action 'none'"
 	},
 }).Parse(pageSource))
+
+// StyleHash returns the policy source that allows exactly the report's own
+// style sheet.
+func StyleHash() string {
+	sum := sha256.Sum256([]byte(css))
+	return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+}

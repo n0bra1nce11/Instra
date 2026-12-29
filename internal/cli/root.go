@@ -116,7 +116,7 @@ Results are evidence, not a verdict: finding nothing does not mean software is s
 	f.BoolVar(&c.noColor, "no-color", false, "disable colour")
 	f.StringVar(&c.configPath, "config", "", "configuration file")
 	f.StringVar(&c.stateDir, "state-dir", "", "state directory")
-	root.AddCommand(c.inspectCmd(), c.snapshotCmd(), c.diffCmd(), c.historyCmd(), c.assessmentCmd(), c.rulesCmd(), c.reportCmd(), c.doctorCmd(), c.configCmd(), c.versionCmd())
+	root.AddCommand(c.inspectCmd(), c.snapshotCmd(), c.diffCmd(), c.historyCmd(), c.assessmentCmd(), c.rulesCmd(), c.reportCmd(), c.uiCmd(), c.doctorCmd(), c.configCmd(), c.versionCmd())
 	return root
 }
 
