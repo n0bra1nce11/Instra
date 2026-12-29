@@ -23,6 +23,7 @@ tar -xzf instra_*_linux_amd64.tar.gz
 install -D -m 0755 instra_*/instra ~/.local/bin/instra
 
 step() { echo "ok   $*"; }
+fail() { echo "FAIL $*"; exit 1; }
 expect() { local want=$1 got=0; shift; "$@" >"$work/out" 2>&1 || got=$?; [ "$got" = "$want" ] || { echo "FAIL ($got, not $want): $*"; cat "$work/out"; exit 1; }; step "$(basename "$1") ${*:2}"; }
 has() { grep -q -- "$1" "$work/out" || { echo "FAIL: no '$1' in the output"; cat "$work/out"; exit 1; }; }
 
@@ -51,15 +52,15 @@ expect 0 instra history
 expect 0 instra history prune --help
 expect 0 instra assessment show assessment-003
 for f in json html markdown; do expect 0 instra report export assessment-003 --format "$f" --output "$work/report.$f"; done
-[ "$(stat -c %a "$work/report.html")" = 600 ] && [ "$(stat -c %a ~/.local/state/instra)" = 700 ] && step "private permissions"
+[ "$(stat -c %a "$work/report.html")" = 600 ] && [ "$(stat -c %a ~/.local/state/instra)" = 700 ] || fail "private permissions"; step "private permissions"
 
 instra ui --json --address 127.0.0.1:0 >"$work/ui" 2>&1 &
 ui=$!
 for _ in $(seq 50); do grep -q token "$work/ui" && break; sleep 0.1; done
 url=$(grep -o 'http://127.0.0.1:[0-9]*' "$work/ui" | head -1)
-curl -fsS --noproxy '*' "$url/" | grep -q '<div id="root">' && step "workspace page"
-[ "$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "$url/api/v1/overview")" = 401 ] && step "workspace refuses requests without a session"
-[ "$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' -H 'Host: evil.test' "$url/")" = 421 ] && step "workspace refuses other host names"
+curl -fsS --noproxy '*' "$url/" | grep -q '<div id="root">' || fail "workspace page"; step "workspace page"
+[ "$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "$url/api/v1/overview")" = 401 ] || fail "workspace refuses requests without a session"; step "workspace refuses requests without a session"
+[ "$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' -H 'Host: evil.test' "$url/")" = 421 ] || fail "workspace refuses other host names"; step "workspace refuses other host names"
 kill -INT "$ui"; wait "$ui" || true; ui=
 
 expect 0 instra assessment delete assessment-003 --yes
@@ -68,4 +69,4 @@ expect 0 instra snapshot delete before --yes
 # Removal
 rm ~/.local/bin/instra
 rm -r ~/.local/state/instra
-[ -z "$(find ~ -type f)" ] && step "nothing left after removal"
+[ -z "$(find ~ -type f)" ] || fail "nothing left after removal"; step "nothing left after removal"
