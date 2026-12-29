@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 VERSION ?= $(shell sed -n 's/^var Version = "\(.*\)"/\1/p' internal/version/version.go)
-COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
+COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)$(shell test -z "$$(git status --porcelain 2>/dev/null)" || echo -modified)
 LDFLAGS := -s -w -buildid= -X github.com/n0bra1nce11/instra/internal/version.Commit=$(COMMIT)
 GOFILES := cmd internal scripts
 

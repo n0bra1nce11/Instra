@@ -345,3 +345,19 @@ func TestDoctor(t *testing.T) {
 		t.Error("wording")
 	}
 }
+
+func TestActiveStateDirectoryIsNotRecorded(t *testing.T) {
+	a, _, _ := setup(t)
+	parent := filepath.Dir(a.Store.Dir())
+	o := SnapshotOptions{Roots: []string{parent}, Components: []string{"filesystem"}}
+	for _, n := range []string{"one", "two"} {
+		o.Name = n
+		if _, err := a.CreateSnapshot(ctx, o, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := a.Compare(ctx, "one", "two", CompareOptions{})
+	if err != nil || len(r.Comparison.Changes) != 0 {
+		t.Errorf("%v %v", r.Comparison.Changes, err)
+	}
+}

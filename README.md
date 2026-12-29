@@ -35,12 +35,16 @@ $ instra ui                            # the same, in a browser
 - It cannot show what caused a change. Snapshots only show that two moments differ.
 - It does not need root and does not ask for it, so it cannot read files that only
   root can read. These show up as gaps.
+- Twelve suspected weaknesses of the script analyser are recorded but neither
+  confirmed nor fixed. A prediction can be wrong or missing, and a secret in an
+  unusual `curl` or `wget` option could stay visible. See
+  [PROGRESS.md](docs/PROGRESS.md).
 - V1 supports POSIX shell and Bash scripts and `.deb` packages, on Linux amd64.
 
 ## Install
 
 Instra 1.0.0 has not been published yet. Build it from source with Go 1.26 or
-newer and Node.js 20 or newer:
+newer and Node.js 20.19 or newer:
 
 ```console
 $ cd web && npm ci && cd ..

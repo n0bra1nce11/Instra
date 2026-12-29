@@ -19,6 +19,7 @@ rebuilt with `scripts/notices.sh` after every dependency change.
 | modernc.org/libc, mathutil, memory, sqlite | BSD-3-Clause; SQLite itself is in the public domain |
 | mvdan.cc/sh/v3 | BSD-3-Clause |
 | react, react-dom, scheduler, react-router, cookie, set-cookie-parser | MIT |
+| tailwindcss (base styles in the stylesheet) | MIT |
 | lucide-react | ISC, with parts under MIT |
 
 Apache-2.0 is compatible with GPL version 3, but not with version 2. Build and

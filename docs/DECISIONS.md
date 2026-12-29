@@ -28,3 +28,5 @@ what it costs if the choice is wrong.
 | 20 | ESLint's cache packages are pinned below their newest release | The newest ones need Node 22, and the project supports Node 20 | Unpin when Node 20 support ends |
 | 21 | The disposable browser-test instance is started by `web/e2e/instance.ts`, not by `scripts/e2e-server.sh` | The tests need its one-time link and its fixture paths | No separate demo script |
 | 22 | Tasks 16 to 19 share one commit | The shell routes to every page, so no smaller part builds alone | A larger commit to review |
+| 23 | A host or user name that equals the distribution's name, or another generic name such as `localhost`, is not replaced in reports | Replacing `kali` damaged package names and kernel versions, and such a name identifies nobody | A reader learns that the default name is in use |
+| 24 | A snapshot's own document keeps raw paths; every copy and output is redacted | Two different names could become equal after redaction, which would falsify a comparison | A secret in a directory name is in the private database until the snapshot is deleted |

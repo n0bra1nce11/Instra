@@ -137,3 +137,16 @@ func TestSecondTabKeepsTheFirstSignedIn(t *testing.T) {
 		t.Error("signing out must end every tab")
 	}
 }
+
+func TestSecondTabAtTheSessionLimit(t *testing.T) {
+	m := New(time.Hour)
+	now := time.Now()
+	m.now = func() time.Time { now = now.Add(time.Second); return now }
+	mine, _ := m.Exchange(m.Issue(), "")
+	for range maxSessions - 1 {
+		_, _ = m.Exchange(m.Issue(), "")
+	}
+	if s, _ := m.Exchange(m.Issue(), mine.Cookie); s.Cookie != mine.Cookie || !m.Check(mine.Cookie, mine.Key) {
+		t.Error("extending the oldest session removed it")
+	}
+}

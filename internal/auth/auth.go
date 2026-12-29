@@ -86,11 +86,13 @@ func (m *Manager) Exchange(token, cookie string) (Session, error) {
 		return Session{}, ErrToken
 	}
 	m.expires = time.Time{}
-	m.prune(now)
 	s := Session{secret(), secret()}
 	old, known := m.sessions[sha256.Sum256([]byte(cookie))]
-	if known {
+	if known = known && now.Sub(old.used) <= m.idle; known {
 		s.Cookie = cookie
+	} else {
+		old = session{}
+		m.prune(now)
 	}
 	keys := append(slices.Clone(old.keys), sha256.Sum256([]byte(s.Key)))
 	m.sessions[sha256.Sum256([]byte(s.Cookie))] = session{keys[max(0, len(keys)-maxKeys):], now}

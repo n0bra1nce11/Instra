@@ -19,13 +19,13 @@ Updated 2026-12-29. Branch `feat/v1`; local commits only.
 | Review gate A | partly done | findings 1, 4, 6, 11, 12, 18, 19 and 20 fixed; analyser findings held, see below |
 | 14 Local server | done | sessions, host and origin checks, jobs, uploads |
 | 15 API | done | `docs/API.md` |
-| 16–18 Web workspace | done | ten pages, 65 component and page tests |
+| 16–18 Web workspace | done | ten pages, 66 component and page tests |
 | 19 Browser tests | done | 12 Playwright tests, axe in both themes, widths 360, 768 and 1440 |
 | Review gate C | done | 16 findings (none critical, 5 important), all fixed; regression tests in `internal/api/gatec_test.go` and `web/src/pages/pages.test.tsx` |
 | 20 Benchmarks | done | `docs/BENCHMARKS.md`; package inspection became five times faster |
 | 21 Security and dependency review | done | `docs/SECURITY_REVIEW.md` |
 | 22 Packaging and acceptance | done | reproducible archive, smoke test, `docs/V1_ACCEPTANCE_REVIEW.md` |
-| Final review | running | whole branch |
+| Final review | done | 13 findings (none critical, 1 important), all fixed; tests in `internal/{api,cli}/final_test.go`, `app_test.go`, `report_test.go`, `auth_test.go` and `pages.test.tsx` |
 
 ## Held: analyser findings of review gate A
 

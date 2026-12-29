@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,25 @@ func orDefault(v, def []string) []string {
 	return def
 }
 
+// stateDir returns the real location of the state directory if the fixed
+// exclusions do not already cover it.
+func (a *App) stateDir() string {
+	if a.Store == nil {
+		return ""
+	}
+	dir, err := filepath.Abs(a.Store.Dir())
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
+	if snapshot.Protect(dir) == snapshot.Excluded {
+		return ""
+	}
+	return dir
+}
+
 // Scope resolves the options into an exact scope without reading any file it
 // names. It is also the preview shown before a snapshot.
 func (a *App) Scope(ctx context.Context, o SnapshotOptions) (snapshot.Scope, error) {
@@ -60,6 +80,9 @@ func (a *App) Scope(ctx context.Context, o SnapshotOptions) (snapshot.Scope, err
 	}
 	s := snapshot.Scope{Roots: paths(orDefault(o.Roots, c.Roots)), Exclude: paths(c.Exclude, o.Exclude), HashTargets: c.HashTargets,
 		Limits: snapshot.Limits{Entries: c.MaxEntries, Depth: c.MaxDepth, FileHashBytes: c.MaxFileHashMiB << 20, TotalHashBytes: c.MaxTotalHashMiB << 20, Duration: config.Seconds(c.MaxSeconds)}}
+	if own := a.stateDir(); own != "" { // otherwise Instra would report its own database as changed
+		s.Exclude = append(s.Exclude, snapshot.Path(own))
+	}
 	if o.HashTargets != nil {
 		s.HashTargets = *o.HashTargets
 	}
@@ -98,11 +121,14 @@ func (a *App) Scope(ctx context.Context, o SnapshotOptions) (snapshot.Scope, err
 	return s, nil
 }
 
+// ErrNotArtifact means that an assessment is not of an inspected file.
+var ErrNotArtifact = errors.New("choose the assessment of a script or package")
+
 // artifact loads a script or package assessment.
 func (a *App) artifact(ctx context.Context, id string) (assessment.Assessment, error) {
 	x, err := a.Store.Assessment(ctx, id)
 	if err == nil && x.Kind == assessment.Comparison {
-		err = fmt.Errorf("%s is a comparison; choose the assessment of a script or package", id)
+		err = fmt.Errorf("%s is a comparison; %w", id, ErrNotArtifact)
 	}
 	return x, err
 }

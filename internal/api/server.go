@@ -238,6 +238,8 @@ func asProblem(err error) *problem {
 		return mk(http.StatusInsufficientStorage, "storage_full")
 	case errors.Is(err, diff.ErrIncompatible):
 		return mk(http.StatusConflict, "incompatible_snapshots")
+	case errors.Is(err, app.ErrNotArtifact):
+		return mk(http.StatusBadRequest, "invalid_request")
 	case errors.Is(err, app.ErrArtifact):
 		return mk(http.StatusUnprocessableEntity, "cannot_inspect")
 	}

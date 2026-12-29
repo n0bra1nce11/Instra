@@ -312,6 +312,7 @@ func (s *Server) scope(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	x = x.Public()
 	shown, counts := summarizeTargets(x.Targets)
 	x.Targets = nil
 	return respond(w, http.StatusOK, object{"scope": x, "targets": shown, "target_counts": counts})
@@ -362,6 +363,7 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	m = m.Public()
 	shown, counts := summarizeTargets(m.Scope.Targets)
 	m.Scope.Targets = nil
 	m.Coverage = assessment.InfoOf(m).Coverage // shortened issue lists with exact totals
@@ -483,7 +485,7 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return respond(w, http.StatusOK, object{"version": version.Get(), "config": s.app.Config, "database": st, "address": s.host, "default_scope": x})
+	return respond(w, http.StatusOK, object{"version": version.Get(), "config": s.app.Config, "database": st, "address": s.host, "default_scope": x.Public()})
 }
 
 func (s *Server) doctor(w http.ResponseWriter, r *http.Request) error {

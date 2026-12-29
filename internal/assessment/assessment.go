@@ -99,8 +99,9 @@ type SnapshotInfo struct {
 
 const keptIssues = 200
 
-// InfoOf shortens a snapshot's metadata. Totals are kept exactly.
+// InfoOf shortens and redacts a snapshot's metadata. Totals are kept exactly.
 func InfoOf(m snapshot.Meta) SnapshotInfo {
+	m = m.Public()
 	i := SnapshotInfo{ID: m.ID, Name: m.Name, CreatedAt: m.CreatedAt, Status: m.Status, Components: m.Scope.Components, Roots: m.Roots, Exclude: m.Scope.Exclude,
 		TargetsFor: m.Scope.TargetsFor, HashTargets: m.Scope.HashTargets, Coverage: slices.Clone(m.Coverage)}
 	for k := range i.Coverage {

@@ -21,7 +21,7 @@ releases are not signed yet. If the shell cannot find `instra`, add
 
 ## From source
 
-You need Git, Make, Go 1.26 or newer and Node.js 20 or newer.
+You need Git, Make, Go 1.26 or newer and Node.js 20.19 or newer.
 
 ```console
 $ git clone https://github.com/n0bra1nce11/instra && cd instra

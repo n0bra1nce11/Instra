@@ -10,7 +10,9 @@ import (
 	"github.com/n0bra1nce11/instra/internal/sanitize"
 )
 
-// Path holds raw path bytes. Its JSON form is the reversible escaped text.
+// Path holds raw path bytes. Its JSON form is the reversible escaped text, which
+// is not redacted: only a snapshot's own stored document may contain it. Use
+// Public before metadata goes anywhere else.
 type Path string
 
 // MarshalText implements encoding.TextMarshaler.
@@ -25,6 +27,58 @@ func (p *Path) UnmarshalText(b []byte) error {
 
 // String returns the redacted, display-safe form.
 func (p Path) String() string { s, _ := sanitize.Path(string(p)); return s }
+
+// Public returns the path with recognisable secrets replaced.
+func (p Path) Public() Path {
+	text, redacted := sanitize.Path(string(p))
+	if !redacted {
+		return p
+	}
+	if raw, err := sanitize.DecodePath(text); err == nil {
+		return Path(raw)
+	}
+	return Path(text)
+}
+
+func public(in []Path) []Path {
+	out := slices.Clone(in)
+	for i := range out {
+		out[i] = out[i].Public()
+	}
+	return out
+}
+
+// Public returns a copy without recognisable secrets, for output and for
+// storage outside the snapshot itself.
+func (s Scope) Public() Scope {
+	s.Roots, s.Exclude, s.Targets = public(s.Roots), public(s.Exclude), slices.Clone(s.Targets)
+	for i := range s.Targets {
+		s.Targets[i].Path = s.Targets[i].Path.Public()
+	}
+	return s
+}
+
+// Public returns a copy without recognisable secrets, like Scope.Public.
+func (m Meta) Public() Meta {
+	m.Scope, m.Host.Home = m.Scope.Public(), m.Host.Home.Public()
+	m.Roots, m.ConfigRoots, m.Coverage = slices.Clone(m.Roots), slices.Clone(m.ConfigRoots), slices.Clone(m.Coverage)
+	for _, l := range [][]RootInfo{m.Roots, m.ConfigRoots} {
+		for i := range l {
+			l[i].Path = l[i].Path.Public()
+		}
+	}
+	for i := range m.Coverage {
+		c := &m.Coverage[i]
+		c.Issues, c.Missing = slices.Clone(c.Issues), slices.Clone(c.Missing)
+		for k := range c.Issues {
+			c.Issues[k].Path = c.Issues[k].Path.Public()
+		}
+		for k := range c.Missing {
+			c.Missing[k] = string(Path(c.Missing[k]).Public())
+		}
+	}
+	return m
+}
 
 // Component is one independently collected part of a snapshot.
 type Component string

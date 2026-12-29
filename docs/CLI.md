@@ -42,8 +42,9 @@ required.
 
 ## Configuration
 
-`~/.config/instra/config.toml` is optional. Unknown settings are errors. `0`
-means the built-in limit, except where noted.
+`~/.config/instra/config.toml` is optional. Unknown settings are errors. In
+`[snapshot]`, `0` means the built-in limit. In `[inspect]`, `max_mib` and
+`idle_minutes`, the value must be at least 1 (`max_mib`: 16).
 
 ```toml
 [storage]
@@ -58,6 +59,9 @@ exclude = []
 approved_targets = []   # further places where paths named by an artifact may be recorded
 hash_targets = false
 max_entries = 0         # 250,000
+max_depth = 0           # 32
+max_file_hash_mib = 0   # 256; larger files are recorded without a checksum
+max_total_hash_mib = 0  # 12,288
 max_seconds = 0         # 300
 
 [inspect]
