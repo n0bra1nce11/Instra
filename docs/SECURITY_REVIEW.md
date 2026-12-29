@@ -11,8 +11,9 @@ them could leave a secret from an unusual `curl` or `wget` option unredacted.
 
 - Tests written against the threat model, listed below.
 - Independent reviews by separate AI agents that did not write the code: gate A
-  (analysis), gate B (snapshots, comparison, reports) and gate C (server and
-  workspace). They reported 20, 20 and 16 findings. Apart from the twelve above, every
+  (analysis), gate B (snapshots, comparison, reports), gate C (server and
+  workspace) and a final review of the whole branch. They reported 20, 20, 16 and
+  13 findings. Apart from the twelve above, every
   finding was fixed with a regression test. No human security expert has
   reviewed Instra.
 - Fuzzing, `govulncheck`, `npm audit` and a system-call trace.
@@ -30,7 +31,7 @@ them could leave a secret from an unusual `curl` or `wget` option unredacted.
 | T7 artifact changes while read | `TestChangedDuringRead` | restored size and times |
 | T8 symlink race | `TestDirectorySwappedForSymlink`, `TestSymlinkedDirectoryNotFollowed`, `TestOpenDirRefusesSymlinks` | changes after reading |
 | T9 FIFOs and devices | `TestFIFODoesNotBlockAndOddNamesSurvive`, `TestOpenFileRefusesSpecialFiles` | none known |
-| T10 sensitive files | `TestSensitivePathsProtected`, `TestSettingsCannotWeakenExclusions`, `TestRedactFurtherFormats`, `TestPermissions` | names can be private; redaction is best effort |
+| T10 sensitive files | `TestSensitivePathsProtected`, `TestSettingsCannotWeakenExclusions`, `TestRedactFurtherFormats`, `TestSecretInDirectoryNameStaysPrivate`, `TestPermissions` | redaction is best effort; the database keeps raw names of roots, exclusions and unread directories |
 | T11 hostile names | `TestHostileFilenameSafeInTerminal`, `TestReportHostileInputHTML`, `TestReportHostileInputMarkdown`, `TestHostileNamesAreData`, browser tests | unusual renderers |
 | T12 other websites | `TestHostAndOrigin`, `TestSecurityHeaders` | browser defects |
 | T13 other local users | `TestEveryDataRouteRequiresSession`, `TestBothSecretsNeeded`, `TestTokenSingleUseUnderConcurrency`, `TestExchangeRateLimit` | processes of the same user |

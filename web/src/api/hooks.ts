@@ -73,12 +73,13 @@ export function usePages<T, R>(
     total?: number | undefined
     error?: ApiError | undefined
   }>()
-  const [at, setAt] = useState({ key, next: '' })
+  const [at, setAt] = useState({ key, next: '', attempt: 0 })
   const picker = useRef(pick)
   useEffect(() => {
     picker.current = pick
   })
   const next = at.key === key ? at.next : ''
+  const attempt = at.attempt
   useEffect(() => {
     const stop = new AbortController()
     api<T>(path.replace('{next}', encodeURIComponent(next)), { signal: stop.signal }).then(
@@ -97,20 +98,20 @@ export function usePages<T, R>(
           setState((old) => ({
             key,
             rows: old?.key === key ? old.rows : [],
-            next: '',
+            next, // the same page can be asked for again
             error: toError(e),
           }))
       },
     )
     return () => stop.abort()
-  }, [path, key, next])
+  }, [path, key, next, attempt])
   const now = state?.key === key ? state : undefined
   return {
     rows: now?.rows ?? [],
     total: now?.total,
     error: now?.error,
     loading: now === undefined,
-    more: now?.next ? () => setAt({ key, next: now.next }) : undefined,
+    more: now?.next ? () => setAt({ key, next: now.next, attempt: attempt + 1 }) : undefined,
     reload: useCallback(() => setTurn((n) => n + 1), []),
   }
 }

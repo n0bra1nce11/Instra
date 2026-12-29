@@ -13,12 +13,12 @@ test -f internal/webui/dist/index.html || { echo "build the web workspace first:
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/$name/docs" dist
+mkdir -p "$work/$name" dist
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOAMD64=v1 GOFLAGS= go build -trimpath -buildvcs=false \
   -ldflags "-s -w -buildid= -X github.com/n0bra1nce11/instra/internal/version.Commit=$commit" \
   -o "$work/$name/instra" ./cmd/instra
-cp README.md LICENSE CHANGELOG.md SECURITY.md THIRD_PARTY_NOTICES.txt "$work/$name/"
-cp docs/INSTALLATION.md docs/CLI.md docs/API.md docs/EVIDENCE_SCHEMA.md docs/THREAT_MODEL.md "$work/$name/docs/"
+cp README.md LICENSE CHANGELOG.md SECURITY.md CONTRIBUTING.md HANDOVER.md THIRD_PARTY_NOTICES.txt "$work/$name/"
+cp -r docs "$work/$name/"
 chmod -R u=rwX,go=rX "$work/$name"
 tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner --format=gnu -C "$work" -cf - "$name" |
   gzip -n -9 >"dist/$name.tar.gz"

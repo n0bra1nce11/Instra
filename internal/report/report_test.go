@@ -211,3 +211,15 @@ func TestCorrelationRowsNameTheirSources(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultNamesDoNotCorruptEvidence(t *testing.T) {
+	a := sample("plain")
+	a.System.Hostname, a.System.User, a.System.OS = "kali", "kali", "Kali GNU/Linux Rolling"
+	a.Evidence[0].Subject.Value = "/etc/kali-menu.conf"
+	for _, f := range Formats {
+		out := strings.ReplaceAll(render(t, f, a, Options{}), `\`, "")
+		if !strings.Contains(out, "kali-menu.conf") || strings.Contains(out, "[host]") || strings.Contains(out, "[user]") {
+			t.Errorf("%s: a default name was replaced", f)
+		}
+	}
+}

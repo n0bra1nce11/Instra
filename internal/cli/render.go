@@ -291,6 +291,7 @@ func (c *command) showSnapshots(l []storage.SnapshotSummary, next int64) error {
 
 func (c *command) showSnapshot(m snapshot.Meta, items []app.ItemView, total int) error {
 	if c.json {
+		m = m.Public()
 		out := object{"schema_version": assessment.SchemaVersion, "snapshot": m}
 		if items != nil {
 			out["items"], out["items_total"] = items, total
@@ -339,7 +340,7 @@ func (c *command) showSnapshot(m snapshot.Meta, items []app.ItemView, total int)
 
 func (c *command) showScope(s snapshot.Scope) error {
 	if c.json {
-		return c.writeJSON(object{"schema_version": assessment.SchemaVersion, "scope": s})
+		return c.writeJSON(object{"schema_version": assessment.SchemaVersion, "scope": s.Public()})
 	}
 	p := c.printer()
 	fmt.Fprintln(p, p.paint("1", "Snapshot scope (preview; no file was read)"))

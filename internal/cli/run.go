@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"golang.org/x/sys/unix"
+
 	"bufio"
 	"context"
 	"errors"
@@ -70,8 +72,8 @@ func isTerminal(v any) bool {
 	if !ok {
 		return false
 	}
-	st, err := f.Stat()
-	return err == nil && st.Mode()&os.ModeCharDevice != 0 && f.Name() != os.DevNull
+	_, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS) // /dev/null is a character device too
+	return err == nil
 }
 
 // confirm asks before a deletion. Without a terminal, --yes is required.

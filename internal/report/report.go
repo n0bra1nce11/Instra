@@ -130,7 +130,7 @@ func private(a assessment.Assessment) (assessment.Assessment, error) {
 				v = re.ReplaceAllString(v, "~$1")
 			}
 			for _, n := range names {
-				if len(n[0]) > 2 && n[0] != "root" {
+				if len(n[0]) > 2 && !generic(n[0], a.System.OS) {
 					v = replaceName(v, n[0], n[1])
 				}
 			}
@@ -158,6 +158,16 @@ func private(a assessment.Assessment) (assessment.Assessment, error) {
 // fixed lists fields with a fixed vocabulary, which can never hold a name.
 var fixed = map[string]bool{"id": true, "class": true, "category": true, "kind": true, "status": true, "level": true, "certainty": true, "confidence": true,
 	"availability": true, "component": true, "module": true, "rule_id": true, "state": true, "related": true, "evidence_ids": true}
+
+// generic reports names that identify nobody and also occur in packages and
+// paths, such as the default host name "kali".
+func generic(name, os string) bool {
+	switch name = strings.ToLower(name); name {
+	case "root", "user", "localhost", "linux", "debian", "ubuntu", "kali", "fedora", "arch", "raspberrypi":
+		return true
+	}
+	return slices.Contains(strings.Fields(strings.ToLower(os)), name)
+}
 
 // replaceName replaces a name where it stands alone, not inside a longer word.
 func replaceName(s, name, with string) string {

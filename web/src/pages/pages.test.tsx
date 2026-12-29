@@ -550,3 +550,25 @@ describe('honest lists', () => {
     expect(screen.getByLabelText(/Compare anyway/)).not.toBeChecked()
   })
 })
+
+describe('paging', () => {
+  it('does not claim completeness after a failed page, and can try it again', async () => {
+    let fail = true
+    serve({
+      'GET assessments': (c: Call) => {
+        if (!c.path.endsWith('cursor=1')) return { assessments: [summary], next: 1 }
+        if (fail) return new Fail(500, 'internal', 'page broke')
+        return { assessments: [{ ...summary, id: 'assessment-000', title: 'older.sh' }], next: 0 }
+      },
+    })
+    open('/assessments')
+    await userEvent.click(await screen.findByRole('button', { name: 'Show more' }))
+    expect(await screen.findByText('page broke')).toBeInTheDocument()
+    expect(screen.queryByText('All rows are shown.')).toBeNull()
+    fail = false
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(await screen.findByText('older.sh')).toBeInTheDocument()
+    expect(screen.getByText('install.sh')).toBeInTheDocument()
+    expect(screen.queryByText('page broke')).toBeNull()
+  })
+})
