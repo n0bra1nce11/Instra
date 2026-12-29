@@ -152,6 +152,9 @@ type Unit struct{ Name, Load, Active, Sub, Enabled string }
 
 const systemctl = "/usr/bin/systemctl"
 
+// UnitTypes are the unit types that Units lists.
+var UnitTypes = []string{"service", "socket", "timer", "path"}
+
 // Units implements Host using fixed systemctl queries.
 func (Linux) Units(ctx context.Context, userManager bool) ([]Unit, error) {
 	manager, env := "--system", []string{"LC_ALL=C"}
@@ -164,7 +167,7 @@ func (Linux) Units(ctx context.Context, userManager bool) ([]Unit, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	const types = "--type=service,socket,timer,path"
+	types := "--type=" + strings.Join(UnitTypes, ",")
 	list, err := run(ctx, systemctl, env, 32<<20, manager, "list-units", "--all", types, "--no-pager", "--output=json")
 	if err != nil {
 		return nil, err
@@ -191,6 +194,9 @@ func ParseUnits(list, files []byte) ([]Unit, error) {
 	}
 	m := map[string]*Unit{}
 	for _, u := range units {
+		if u.Load == "not-found" {
+			continue // only mentioned by another unit; it does not exist
+		}
 		m[u.Unit] = &Unit{Name: u.Unit, Load: u.Load, Active: u.Active, Sub: u.Sub}
 	}
 	for _, f := range unitFiles {

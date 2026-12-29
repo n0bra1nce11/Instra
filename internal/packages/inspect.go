@@ -503,7 +503,9 @@ func (i *inspection) fileEvidence(f File, raw string, h *tar.Header, safe bool) 
 			explanation, relevance := analyzer.Describe(c)
 			explanation = "The package installs this file. " + explanation
 			if u := pathinfo.UnitName(raw); c == "service.register" {
-				i.declareFile(c, "unit", text(u, 256), at(), explanation, relevance)
+				a := at()
+				a["manager"] = pathinfo.UnitManager(raw)
+				i.declareFile(c, "unit", text(u, 256), a, explanation, relevance)
 			} else {
 				i.declareFile(c, "path", f.Path, at(), explanation, relevance)
 			}

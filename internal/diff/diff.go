@@ -49,9 +49,14 @@ type Result struct {
 	Changes          []Change
 	NotCompared      map[string]bool // files whose content could not be compared
 	NotComparedCount int
-	Incomplete       bool
+	Incomplete       bool     // something could not be compared
+	Uneven           bool     // the two snapshots differ in what they could see
 	Reasons          []string // why the comparison is incomplete
 	Limitations      []string
+
+	Replaced []string             // roots where another filesystem was mounted
+	Links    [2]map[string]string // symbolic links in each snapshot, key to recorded target
+	Dirs     map[string]bool      // directories in either snapshot
 }
 
 // Evidence returns the evidence of every change.
@@ -85,14 +90,15 @@ type gap struct {
 // Compare reports what differs between two snapshots.
 func Compare(ctx context.Context, a, b Side, o Options) (Result, error) {
 	c := &comparer{ctx: ctx, a: a, b: b, ca: snapshot.NewCover(a.Meta), cb: snapshot.NewCover(b.Meta), at: b.Meta.CreatedAt, replaced: map[string]bool{}}
-	c.r.NotCompared = map[string]bool{}
+	c.r.NotCompared, c.r.Dirs = map[string]bool{}, map[string]bool{}
+	c.r.Links = [2]map[string]string{{}, {}}
 	c.r.Limitations = []string{Causation, "Changes that were made and undone between the snapshots are not visible."}
 	if why := contexts(a.Meta, b.Meta); len(why) > 0 {
 		if !o.AllowIncompatible {
 			return Result{}, fmt.Errorf("%w: they come from %s", ErrIncompatible, strings.Join(why, " and "))
 		}
 		c.low = true
-		c.incomplete("the snapshots come from " + strings.Join(why, " and "))
+		c.uneven("the snapshots come from " + strings.Join(why, " and "))
 		c.r.Limitations = append(c.r.Limitations, "The snapshots come from "+strings.Join(why, " and ")+". Differences may only reflect that.")
 	}
 	if b.Meta.CreatedAt.Before(a.Meta.CreatedAt) {
@@ -131,6 +137,12 @@ func contexts(a, b snapshot.Meta) []string {
 	return why
 }
 
+// uneven records that the snapshots could not see the same things.
+func (c *comparer) uneven(reason string) {
+	c.r.Uneven = true
+	c.incomplete(reason)
+}
+
 func (c *comparer) incomplete(reason string) {
 	c.r.Incomplete = true
 	if !slices.Contains(c.r.Reasons, reason) {
@@ -158,7 +170,7 @@ func (c *comparer) component() error {
 			c.r.Limitations = append(c.r.Limitations, fmt.Sprintf("The %s component was not collected.", c.comp))
 			return nil
 		}
-		c.incomplete(fmt.Sprintf("the %s component is not available in both snapshots", c.comp))
+		c.uneven(fmt.Sprintf("the %s component is not available in both snapshots", c.comp))
 		c.add(evidence.Evidence{Class: evidence.Unknown, Category: "component.unavailable", Subject: evidence.Subject{Kind: "component", Value: string(c.comp)},
 			Certainty: evidence.Unresolved, Confidence: evidence.High, Availability: evidence.Errored,
 			Explanation: "This component could not be compared because it is missing from at least one snapshot. Nothing is known about changes to it.",
@@ -167,27 +179,99 @@ func (c *comparer) component() error {
 	}
 	for _, cov := range []snapshot.Coverage{a, b} {
 		if cov.Truncated || len(cov.LimitsHit) > 0 {
-			c.incomplete(fmt.Sprintf("a collection limit was reached in the %s component", c.comp))
+			c.uneven(fmt.Sprintf("a collection limit was reached in the %s component", c.comp))
 		}
 	}
 	if coverageDiffers(a, b) {
-		c.incomplete(fmt.Sprintf("the two snapshots could not read the same parts of the %s component", c.comp))
+		c.uneven(fmt.Sprintf("the two snapshots could not read the same parts of the %s component", c.comp))
 	}
-	if c.comp == snapshot.Filesystem {
-		c.checkFilesystems()
+	c.sharedGaps(a, b)
+	switch c.comp {
+	case snapshot.Filesystem:
+		c.checkAliases()
+		c.checkFilesystems(c.a.Meta.Roots, c.b.Meta.Roots)
+	case snapshot.Config:
+		c.checkFilesystems(c.a.Meta.ConfigRoots, c.b.Meta.ConfigRoots)
 	}
 	return c.merge()
 }
 
+// sharedGaps reports what neither snapshot could see. Deliberate exclusions
+// are a choice, not missing evidence.
+func (c *comparer) sharedGaps(a, b snapshot.Coverage) {
+	seen := map[snapshot.Path]bool{}
+	for _, i := range a.Issues {
+		seen[i.Path] = i.Reason != "excluded"
+	}
+	var samples []string
+	n := 0
+	for _, i := range b.Issues {
+		if seen[i.Path] && i.Reason != "excluded" {
+			seen[i.Path] = false
+			if n++; n <= 5 {
+				samples = append(samples, i.Path.String())
+			}
+		}
+	}
+	for _, m := range a.Missing {
+		if slices.Contains(b.Missing, m) && !slices.ContainsFunc(b.Issues, func(i snapshot.Issue) bool { return strings.HasPrefix(string(i.Path), m) }) {
+			n++
+			samples = append(samples, snapshot.Path(m).String())
+		}
+	}
+	if n == 0 {
+		return
+	}
+	noun := "locations"
+	if n == 1 {
+		noun = "location"
+	}
+	// Equal gaps do not make the comparison incomplete (ARCHITECTURE §12), but
+	// they are never silent.
+	c.r.Limitations = append(c.r.Limitations, fmt.Sprintf("Neither snapshot could read all of the %s component, so changes in the unreadable parts are not visible.", c.comp))
+	c.add(evidence.Evidence{Class: evidence.Unknown, Category: "coverage.limited", Subject: evidence.Subject{Kind: "component", Value: string(c.comp)},
+		Certainty: evidence.Unresolved, Confidence: evidence.High, Availability: evidence.Partial,
+		Explanation: fmt.Sprintf("%d %s of this component could not be read in either snapshot. Changes there are not visible.", n, noun),
+		Attributes:  map[string]string{"objects": strconv.Itoa(n), "examples": sanitize.Clip(strings.Join(samples, ", "), 1024)}}, "", nil, nil)
+}
+
+// checkAliases finds top-level links, such as /bin, that exist in only one
+// snapshot. The same file then has two names, so nothing below is compared.
+func (c *comparer) checkAliases() {
+	a, b := c.a.Meta.Aliases, c.b.Meta.Aliases
+	keys := map[string]bool{}
+	for _, m := range []map[string]string{a, b} {
+		for k := range m {
+			keys[k] = a[k] != b[k]
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		if !keys[k] {
+			continue
+		}
+		for _, p := range []string{k, a[k], b[k]} {
+			if p != "" && !c.replaced[p] {
+				c.replaced[p] = true
+				c.r.Replaced = append(c.r.Replaced, p)
+			}
+		}
+		c.uneven("the directory layout differs between the snapshots")
+		c.add(evidence.Evidence{Class: evidence.Unknown, Category: "filesystem.replaced", Subject: evidence.Subject{Kind: "path", Value: snapshot.Path(k).String()},
+			Certainty: evidence.Unresolved, Confidence: evidence.High, Availability: evidence.Partial,
+			Explanation: "This directory is a link to another directory in only one of the snapshots, so differences below either name are not reported."}, k, nil, nil)
+	}
+}
+
 // checkFilesystems finds roots where a different filesystem is now mounted.
-func (c *comparer) checkFilesystems() {
-	for _, ra := range c.a.Meta.Roots {
-		for _, rb := range c.b.Meta.Roots {
-			if ra.Path != rb.Path || !ra.Present || !rb.Present || ra.FSID == rb.FSID && ra.FSType == rb.FSType {
+func (c *comparer) checkFilesystems(a, b []snapshot.RootInfo) {
+	for _, ra := range a {
+		for _, rb := range b {
+			if ra.Path != rb.Path || c.inReplaced(string(ra.Path)) || !ra.Present || !rb.Present || ra.FSID == rb.FSID && ra.FSType == rb.FSType {
 				continue
 			}
 			c.replaced[string(ra.Path)] = true
-			c.incomplete("a different filesystem is mounted at a compared location")
+			c.r.Replaced = append(c.r.Replaced, string(ra.Path))
+			c.uneven("a different filesystem is mounted at a compared location")
 			c.add(evidence.Evidence{Class: evidence.Unknown, Category: "filesystem.replaced", Subject: evidence.Subject{Kind: "path", Value: ra.Path.String()},
 				Before: map[string]string{"fs_type": ra.FSType, "fs_id": ra.FSID}, After: map[string]string{"fs_type": rb.FSType, "fs_id": rb.FSID},
 				Certainty: evidence.Unresolved, Confidence: evidence.High, Availability: evidence.Partial,
@@ -273,7 +357,20 @@ func (c *comparer) pair(x, y *snapshot.Item) {
 		key = y.Key
 	}
 	isPath := c.comp == snapshot.Filesystem || c.comp == snapshot.Config
-	if c.comp == snapshot.Filesystem && c.inReplaced(key) {
+	if isPath {
+		for n, i := range []*snapshot.Item{x, y} {
+			if !present(i) {
+				continue
+			}
+			switch i.Attrs["type"] {
+			case "symlink":
+				c.r.Links[n][key] = i.Attrs["target"]
+			case "directory":
+				c.r.Dirs[key] = true
+			}
+		}
+	}
+	if isPath && c.inReplaced(key) {
 		return
 	}
 	if c.comp == snapshot.Config {
@@ -281,6 +378,15 @@ func (c *comparer) pair(x, y *snapshot.Item) {
 		okA, _ := c.ca.File(key)
 		okB, _ := c.cb.File(key)
 		if okA && okB {
+			if c.r.NotCompared[key] && present(x) && present(y) && x.Attrs["sha256"] != "" && y.Attrs["sha256"] != "" {
+				// This component has the checksums that the other one lacks.
+				delete(c.r.NotCompared, key)
+				c.r.NotComparedCount--
+				c.r.Changes = slices.DeleteFunc(c.r.Changes, func(o Change) bool {
+					return o.Key == key && o.Evidence.Category == "file.content" && o.Evidence.Class == evidence.Unknown
+				})
+				c.content(key, x, y)
+			}
 			return
 		}
 	}
@@ -346,7 +452,7 @@ func (c *comparer) covered(cover *snapshot.Cover, side string, other snapshot.Me
 func (c *comparer) flushGaps() {
 	for _, id := range slices.Sorted(maps.Keys(c.gaps)) {
 		g := c.gaps[id]
-		c.incomplete(fmt.Sprintf("the two snapshots could not read the same parts of the %s component", c.comp))
+		c.uneven(fmt.Sprintf("the two snapshots could not read the same parts of the %s component", c.comp))
 		c.add(evidence.Evidence{Class: evidence.Unknown, Category: "coverage.changed", Subject: evidence.Subject{Kind: "coverage", Value: snapshot.Path(g.at).String()},
 			Certainty: evidence.Unresolved, Confidence: evidence.High, Availability: evidence.Partial,
 			Explanation: fmt.Sprintf("%d recorded objects appear in only one snapshot, but the other one could not see this location (%s). They are not reported as added or removed.", g.objects, strings.ReplaceAll(g.reason, "_", " ")),
@@ -393,13 +499,13 @@ func (c *comparer) observed(category, key, explanation string, x, y *snapshot.It
 	}
 	e.Before, e.After = pick(x), pick(y)
 	if c.comp == snapshot.Filesystem || c.comp == snapshot.Config {
-		c.describePath(&e, key, cmp.Or(y, x))
+		c.describePath(&e, key, cmp.Or(y, x), y != nil)
 	}
 	c.add(e, key, x, y)
 	return &c.part[len(c.part)-1].Evidence
 }
 
-func (c *comparer) describePath(e *evidence.Evidence, key string, i *snapshot.Item) {
+func (c *comparer) describePath(e *evidence.Evidence, key string, i *snapshot.Item, exists bool) {
 	canonical := snapshot.Canonical(key, c.b.Meta.Aliases)
 	if implied := pathinfo.Categories(canonical); len(implied) > 0 {
 		e.Attributes["implies"] = strings.Join(implied, ",")
@@ -415,17 +521,7 @@ func (c *comparer) describePath(e *evidence.Evidence, key string, i *snapshot.It
 			e.Attributes["unusual_location"] = "true"
 		}
 	}
-	var special []string
-	if mode&0o4000 != 0 {
-		special = append(special, "setuid")
-	}
-	if mode&0o2000 != 0 {
-		special = append(special, "setgid")
-	}
-	if mode&0o002 != 0 {
-		special = append(special, "world-writable")
-	}
-	if len(special) > 0 {
+	if special := pathinfo.SpecialMode(i.Attrs["mode"]); exists && len(special) > 0 { // nothing current to say about a removed file
 		e.Attributes["special"] = strings.Join(special, ", ")
 	}
 }
@@ -462,8 +558,8 @@ func (c *comparer) files(key string, x, y *snapshot.Item) {
 	}
 	switch a["type"] {
 	case "symlink":
-		if a["target"] != b["target"] {
-			c.observed("file.link", key, "The symbolic link points somewhere else.", x, y, "target")
+		if a["target"] != b["target"] || a["target_sha256"] != b["target_sha256"] {
+			c.observed("file.link", key, "The symbolic link points somewhere else.", x, y, "target", "target_sha256")
 		}
 	case "file":
 		c.content(key, x, y)

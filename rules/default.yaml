@@ -29,7 +29,7 @@ rules:
     recommendation: Check which account is affected. Membership of groups such as sudo or docker gives administrator-level access.
     false_positives: Services often create a dedicated system account with no login.
   - id: INS-PRIV-003
-    version: 1
+    version: 2
     title: Administrator rules are affected
     category: privileged-operations
     level: review
@@ -37,7 +37,7 @@ rules:
     match:
       all:
         - {field: subject.kind, equals: path}
-        - {field: subject.value, regex: '^/etc/(sudoers|sudoers\.d/.+|polkit-1/.+|pam\.d/.+)$'}
+        - {field: subject.value, regex: '^(/etc/(sudoers|sudoers\.d/.+|polkit-1/.+|pam\.d/.+|pam\.conf)|/usr/(local/)?(share|lib)/polkit-1/.+)$'}
         - {field: class, in: [PREDICTED, DECLARED, OBSERVED]}
     explanation: Files that decide who may act as administrator are declared, predicted or observed to change.
     recommendation: Ask an administrator to read the affected file.
@@ -107,7 +107,7 @@ rules:
     recommendation: Check that the new values are no broader than needed.
     false_positives: Installers routinely set permissions on their own files.
   - id: INS-PERM-002
-    version: 1
+    version: 2
     title: Special or broad permissions
     category: permission-change
     level: review
@@ -116,10 +116,6 @@ rules:
       any:
         - {field: attr.special, exists: true}
         - {field: attr.capabilities, exists: true}
-        - all:
-            - {field: category, in: [perm.change, file.write]}
-            - {field: attr.mode, regex: '^([ugoa]*\+[rwx]*s|[ugoa]*\+[rwxs]*t?|0?[2467][0-7]{3}|0?[0-7]?[0-7]{2}[2367]|[oa]\+[rx]*w[rx]*)$'}
-            - {field: attr.mode, regex: '(s|^0?[2467][0-7]{3}$|[2367]$|^[oa]\+.*w)'}
     explanation: Setuid and setgid programs run with their owner's rights, capabilities grant parts of root's power, and world-writable files can be changed by any local user.
     recommendation: Confirm that the program needs this and that its source is trusted.
     false_positives: A few system tools need setuid. World-writable temporary directories with the sticky bit are normal.
@@ -158,16 +154,19 @@ rules:
     recommendation: Check which software it belongs to.
     false_positives: Third-party software commonly uses /opt or /usr/local.
   - id: INS-SCHED-001
-    version: 1
+    version: 2
     title: A scheduled task is registered
     category: scheduled-task
     level: review
     confidence: high
     match:
       any:
-        - {field: category, equals: schedule.register}
+        - all:
+            - {field: category, equals: schedule.register}
+            - not: {field: attr.effect, in: [remove, disable]}
         - all:
             - {field: class, equals: OBSERVED}
+            - {field: category, in: [file.added, file.content, file.type, file.link, config.added, config.content, config.type, config.link]}
             - {field: attr.implies, regex: '(^|,)schedule\.register(,|$)'}
     explanation: A scheduled task runs later without interaction.
     recommendation: Check what it runs, when, and as which user.
@@ -239,7 +238,7 @@ rules:
     recommendation: Inspect the downloaded files separately, and compare checksums published by the vendor.
     false_positives: Normal for small bootstrap installers.
   - id: INS-DL-002
-    version: 1
+    version: 2
     title: Download without transport protection
     category: external-download
     level: review
@@ -249,12 +248,13 @@ rules:
         - {field: category, equals: net.download}
         - any:
             - {field: attr.tls_verification, equals: disabled}
-            - {field: subject.value, regex: '^(http|ftp)://'}
+            - {field: subject.value, regex: '(?i)^(http|ftp)://'}
+            - {field: attr.transport, equals: assumed_http}
     explanation: The download is unencrypted or certificate checks are turned off, so it could be altered on the way.
     recommendation: Prefer HTTPS with verification, or check a signature.
     false_positives: Acceptable when the content is verified with a signature afterwards, as APT does.
   - id: INS-REMOVE-001
-    version: 1
+    version: 2
     title: Recursive removal of a broad location
     category: broad-removal
     level: review
@@ -263,7 +263,7 @@ rules:
       all:
         - {field: category, equals: file.remove}
         - {field: attr.recursive, equals: "true"}
-        - {field: subject.value, regex: '^(/|~|/(bin|boot|etc|home|lib|lib64|opt|root|sbin|srv|usr|var)|/usr/(bin|lib|local|sbin|share)|/var/(lib|log)|/home/[^/]+|"?\$\{?[A-Za-z_]+\}?"?/?\*?)$'}
+        - {field: subject.value, regex: '^((/|~|/(bin|boot|etc|home|lib|lib64|opt|root|sbin|srv|usr|var)|/usr/(bin|lib|local|sbin|share)|/var/(lib|log)|/home/[^/]+)/?\*?|"?\$\{?[A-Za-z_]+\}?"?/?\*?)$'}
     explanation: The command could remove a large part of the system or of a home directory, for example if a variable is empty.
     recommendation: Check the exact path and any variable in it before running the script.
     false_positives: A variable may always hold a narrow path.
@@ -323,7 +323,7 @@ rules:
     recommendation: Find out which software made the change.
     false_positives: Dependencies and unrelated updates also change such files.
   - id: INS-COV-001
-    version: 1
+    version: 2
     title: Evidence is incomplete
     category: incomplete-evidence
     level: info
@@ -334,7 +334,7 @@ rules:
         - not: {field: category, prefix: "correlation."}
     explanation: Part of the evidence was unavailable or could not be interpreted. Nothing can be concluded about that part.
     recommendation: Read the listed reasons. A different scope or another method may close the gap.
-    false_positives: Files that only root can read are always listed here.
+    false_positives: Some locations can only be read by root, so an ordinary user nearly always sees this.
   - id: INS-COV-002
     version: 1
     title: Operations that the snapshots could not check

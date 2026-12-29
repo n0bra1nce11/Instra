@@ -129,7 +129,7 @@ func TestProcNetParse(t *testing.T) {
 }
 
 func TestParseUnits(t *testing.T) {
-	units, err := ParseUnits([]byte(`[{"unit":"a.service","load":"loaded","active":"active","sub":"running","description":"A"}]`),
+	units, err := ParseUnits([]byte(`[{"unit":"a.service","load":"loaded","active":"active","sub":"running","description":"A"},{"unit":"ghost.service","load":"not-found","active":"inactive","sub":"dead"}]`),
 		[]byte(`[{"unit_file":"a.service","state":"enabled","preset":null},{"unit_file":"b.timer","state":"disabled","preset":"enabled"}]`))
 	if err != nil || len(units) != 2 || units[0].Active != "active" || units[0].Enabled != "enabled" || units[1].Name != "b.timer" || units[1].Active != "" {
 		t.Fatalf("%v %+v", err, units)

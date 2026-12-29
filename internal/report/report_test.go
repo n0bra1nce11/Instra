@@ -186,3 +186,28 @@ func TestParseFormat(t *testing.T) {
 		t.Error("pdf")
 	}
 }
+
+func TestNamesInsidePathsAreRemoved(t *testing.T) {
+	a := sample("plain")
+	a.Evidence[0].Subject.Value = "/var/spool/cron/crontabs/secretuser"
+	a.Evidence[3].Subject.Value = "/etc/secret-host.conf"
+	a.Evidence[1].Subject.Value = "/srv/secretuser2"
+	for _, f := range Formats {
+		out := strings.ReplaceAll(render(t, f, a, Options{}), `\`, "")
+		if strings.Contains(out, "crontabs/secretuser") || strings.Contains(out, "secret-host") || !strings.Contains(out, "/srv/secretuser2") {
+			t.Errorf("%s: names inside paths", f)
+		}
+	}
+}
+
+func TestCorrelationRowsNameTheirSources(t *testing.T) {
+	a := sample("plain")
+	a.Evidence[2].Related = []string{a.Evidence[0].ID}
+	a.Comparison.Before.Exclude = []snapshot.Path{"/srv/left-out"}
+	for _, f := range Formats {
+		out := strings.ReplaceAll(render(t, f, a, Options{}), `\`, "")
+		if strings.Count(out, a.Evidence[0].ID) < 3 || !strings.Contains(out, "/srv/left-out") {
+			t.Errorf("%s: missing related evidence or exclusions", f)
+		}
+	}
+}

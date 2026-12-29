@@ -51,12 +51,19 @@ type walker struct {
 	jobs   chan job
 	wg     sync.WaitGroup
 	mu     sync.Mutex
-	hashes map[int]string // digest, or "!" followed by the reason there is none
+	hashes map[int]hashed
+}
+
+// hashed is the digest of a file, or the reason why there is none, with the
+// metadata that belongs to it.
+type hashed struct {
+	sum, reason string
+	st          platform.Stat
 }
 
 func collectFiles(ctx context.Context, c Component, s Scope, roots []Path, targets []Target, progress func(int), keep bool) ([]Item, []RootInfo, Coverage, error) {
 	w := &walker{ctx: ctx, scope: s, deadline: time.Now().Add(s.Limits.Duration), progress: progress, cov: Coverage{Component: c},
-		index: map[string]bool{}, hashLeft: s.Limits.TotalHashBytes, jobs: make(chan job, s.Limits.Workers), hashes: map[int]string{}}
+		index: map[string]bool{}, hashLeft: s.Limits.TotalHashBytes, jobs: make(chan job, s.Limits.Workers), hashes: map[int]hashed{}}
 	for range s.Limits.Workers {
 		w.wg.Go(w.hashWorker)
 	}
@@ -77,14 +84,15 @@ func collectFiles(ctx context.Context, c Component, s Scope, roots []Path, targe
 		w.limit("cancelled", true)
 	}
 	for i, h := range w.hashes {
-		if h[0] == '!' {
-			w.items[i].Attrs["hash"] = h[1:]
-			if h == "!duration" {
+		a := w.items[i].Attrs
+		if h.reason != "" {
+			a["hash"] = h.reason
+			if h.reason == "duration" {
 				w.limit("duration", false)
 			}
-		} else {
-			w.items[i].Attrs["sha256"] = h
+			continue
 		}
+		a["sha256"], a["size"], a["mtime"] = h.sum, strconv.FormatInt(h.st.Size, 10), mtime(h.st)
 	}
 	slices.SortFunc(w.items, func(a, b Item) int { return cmp.Compare(a.Key, b.Key) })
 	w.cov.Count = len(w.items)
@@ -259,6 +267,8 @@ func (w *walker) dir(d *os.File, p string, dev uint64, depth int) {
 	}
 }
 
+func mtime(st platform.Stat) string { return time.Unix(0, st.Mtime).UTC().Format(time.RFC3339Nano) }
+
 // entry records one object and queues its hash. It reports false once the
 // entry limit is reached.
 func (w *walker) entry(dir *os.File, p, name string, st platform.Stat, hash bool) bool {
@@ -271,7 +281,7 @@ func (w *walker) entry(dir *os.File, p, name string, st platform.Stat, hash bool
 	}
 	w.index[p] = true
 	a := map[string]string{"type": st.Type, "mode": fmt.Sprintf("%04o", st.Mode), "uid": strconv.Itoa(int(st.UID)), "gid": strconv.Itoa(int(st.GID)),
-		"mtime": time.Unix(0, st.Mtime).UTC().Format(time.RFC3339Nano)}
+		"mtime": mtime(st)}
 	w.items = append(w.items, Item{Key: p, State: Present, Attrs: a})
 	if w.progress != nil && len(w.items)%256 == 0 {
 		w.progress(len(w.items))
@@ -279,7 +289,11 @@ func (w *walker) entry(dir *os.File, p, name string, st platform.Stat, hash bool
 	switch st.Type {
 	case "symlink":
 		if t, err := platform.ReadlinkAt(dir, name); err == nil {
-			a["target"], _ = sanitize.Path(t)
+			var redacted bool
+			if a["target"], redacted = sanitize.Path(t); redacted {
+				sum := sha256.Sum256([]byte(t)) // still lets a comparison notice a change
+				a["target_sha256"] = hex.EncodeToString(sum[:])
+			}
 		} else {
 			a["target_status"] = platform.Reason(err)
 		}
@@ -366,18 +380,21 @@ func (w *walker) hashWorker() {
 	}
 }
 
+// maxGrowth is how much a file may grow while it is read and still be retried.
+const maxGrowth = 1 << 20
+
 // hash reads a file and confirms that it did not change meanwhile.
-func (w *walker) hash(j job, buf []byte) string {
+func (w *walker) hash(j job, buf []byte) hashed {
 	before := j.st
 	for range 2 {
 		sum := sha256.New()
 		var n int64
 		for {
 			if w.ctx.Err() != nil {
-				return "!cancelled"
+				return hashed{reason: "cancelled"}
 			}
 			if time.Now().After(w.deadline) {
-				return "!duration"
+				return hashed{reason: "duration"}
 			}
 			k, err := j.f.Read(buf)
 			sum.Write(buf[:k])
@@ -386,21 +403,24 @@ func (w *walker) hash(j job, buf []byte) string {
 				break
 			}
 			if err != nil {
-				return "!" + platform.Reason(err)
+				return hashed{reason: platform.Reason(err)}
 			}
 		}
 		hookDuringHash(j.path)
 		after, err := platform.StatFile(j.f)
 		if err != nil {
-			return "!error"
+			return hashed{reason: "error"}
 		}
 		if n == before.Size && after.Size == before.Size && after.Mtime == before.Mtime && after.Ctime == before.Ctime {
-			return hex.EncodeToString(sum.Sum(nil))
+			return hashed{sum: hex.EncodeToString(sum.Sum(nil)), st: after}
+		}
+		if after.Size > w.scope.Limits.FileHashBytes || after.Size > j.st.Size+maxGrowth {
+			break // the limits were checked for the original size
 		}
 		before = after
 		if _, err := j.f.Seek(0, io.SeekStart); err != nil {
-			return "!error"
+			return hashed{reason: "error"}
 		}
 	}
-	return "!unstable"
+	return hashed{reason: "unstable"}
 }

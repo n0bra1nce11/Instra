@@ -174,7 +174,7 @@ func TestDeniedDirectoryIsUnknown(t *testing.T) {
 	}
 	expect(t, compare(t, side("a", nil, denied), a), "UNKNOWN coverage.changed /etc/priv", "OBSERVED file.added /etc/z")
 	same := compare(t, side("a", nil, denied), side("b", nil, denied))
-	if expect(t, same); same.Incomplete {
+	if expect(t, same, "UNKNOWN coverage.limited filesystem"); same.Incomplete {
 		t.Error("equal denials are reported in coverage, not as incomplete comparison")
 	}
 }

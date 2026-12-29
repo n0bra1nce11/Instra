@@ -140,6 +140,9 @@ func (c *command) showAssessment(a assessment.Assessment, n int) error {
 	if x := a.Comparison; x != nil {
 		p.heading("Differences")
 		counts(p, x.Changes, "none recorded")
+		if x.Unknown > 0 {
+			p.line("  In %d further places the snapshots could not be compared.", x.Unknown)
+		}
 		if x.NotCompared > 0 {
 			p.line("  The content of %d files could not be compared.", x.NotCompared)
 		}

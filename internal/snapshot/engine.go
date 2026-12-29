@@ -243,6 +243,25 @@ func (c *Cover) ConfigFile(p string) (ok bool, why, at string) {
 	return c.config.covers(Canonical(p, c.meta.Aliases), c.meta.Scope.Exclude)
 }
 
+// Subtree reports whether everything below the directory p was visible, so that
+// a missing difference below it means something.
+func (c *Cover) Subtree(p string) bool {
+	p = Canonical(p, c.meta.Aliases)
+	return c.files.subtree(p) || c.config.subtree(p)
+}
+
+func (c fileCover) subtree(p string) bool {
+	if c.cov.Status == Unavailable || c.cov.Status == Skipped || c.cov.Truncated || !slices.ContainsFunc(c.roots, func(r RootInfo) bool { return Under(p, string(r.Path)) }) {
+		return false
+	}
+	for q := range c.issues {
+		if Under(q, p) || Under(p, q) {
+			return false
+		}
+	}
+	return true
+}
+
 func (c fileCover) covers(p string, exclude []Path) (ok bool, why, at string) {
 	switch {
 	case c.cov.Status == Unavailable:
