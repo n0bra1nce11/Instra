@@ -289,3 +289,15 @@ func TestNoCausalWording(t *testing.T) {
 		t.Error("not deterministic")
 	}
 }
+
+func TestDeclaredDependencyIsNotUnmatched(t *testing.T) {
+	added := func(n string) snapshot.Item {
+		return snapshot.Item{Key: n + ":amd64", State: snapshot.Present, Attrs: attrs{"name": n, "version": "1", "status": "install ok installed"}}
+	}
+	r, c := world(t, nil, items{snapshot.Packages: {added("libdep"), added("other")}}, nil)
+	dep := attrs{"effect": "install", "relationship": "Depends"}
+	res := outcomes(t, []Prediction{pred("package.dependency", "package", "libdep", dep), pred("package.dependency", "package", "present-already", dep)}, r, c)
+	if res.Counts[Consistent] != 1 || res.Counts[Unmatched] != 1 || res.Counts[NotObserved] != 0 {
+		t.Errorf("%v", res.Counts)
+	}
+}

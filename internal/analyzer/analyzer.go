@@ -64,7 +64,7 @@ type Result struct {
 	Statements  int                 `json:"statements"`
 	Truncated   bool                `json:"truncated"`
 	Limitations []string            `json:"limitations"`
-	Evidence    []evidence.Evidence `json:"evidence"`
+	Evidence    []evidence.Evidence `json:"evidence,omitempty"`
 }
 
 // Analyze inspects one script. Errors mean the input could not be analysed at
