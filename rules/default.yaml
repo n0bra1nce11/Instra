@@ -1,0 +1,349 @@
+# Default Instra rules. Levels: info = worth knowing, review = worth checking,
+# issue = a weakness that recorded evidence establishes directly.
+# No rule says that software is malicious, and matching nothing does not mean
+# that software is safe.
+schema: 1
+rules:
+  - id: INS-PRIV-001
+    version: 1
+    title: Installer requests elevated privileges
+    category: privileged-operations
+    level: info
+    confidence: high
+    match:
+      all:
+        - {field: category, equals: privilege.request}
+    explanation: The script asks to run commands as another user, normally root. Most system-wide installers need this.
+    recommendation: Read the commands that run with elevated privileges before you run the script.
+    false_positives: Routine for software that installs outside the home directory.
+  - id: INS-PRIV-002
+    version: 1
+    title: Installer may change accounts or groups
+    category: privileged-operations
+    level: review
+    confidence: high
+    match:
+      all:
+        - {field: category, equals: account.change}
+    explanation: The installer could create, change or remove an account or group membership.
+    recommendation: Check which account is affected. Membership of groups such as sudo or docker gives administrator-level access.
+    false_positives: Services often create a dedicated system account with no login.
+  - id: INS-PRIV-003
+    version: 1
+    title: Administrator rules are affected
+    category: privileged-operations
+    level: review
+    confidence: high
+    match:
+      all:
+        - {field: subject.kind, equals: path}
+        - {field: subject.value, regex: '^/etc/(sudoers|sudoers\.d/.+|polkit-1/.+|pam\.d/.+)$'}
+        - {field: class, in: [PREDICTED, DECLARED, OBSERVED]}
+    explanation: Files that decide who may act as administrator are declared, predicted or observed to change.
+    recommendation: Ask an administrator to read the affected file.
+    false_positives: Administration packages install such rules legitimately.
+  - id: INS-SHELL-001
+    version: 1
+    title: Shell startup files are affected
+    category: shell-startup
+    level: review
+    confidence: high
+    match:
+      any:
+        - {field: category, equals: shell.startup}
+        - all:
+            - {field: class, equals: OBSERVED}
+            - {field: attr.implies, regex: '(^|,)shell\.startup(,|$)'}
+    explanation: Commands in these files run every time a shell or session starts.
+    recommendation: Look at the exact lines that are added.
+    false_positives: Many tools add themselves to PATH or enable completion this way.
+  - id: INS-SVC-001
+    version: 1
+    title: A background service is registered
+    category: background-service
+    level: review
+    confidence: high
+    match:
+      any:
+        - all:
+            - {field: category, equals: service.register}
+            - {field: attr.effect, in: [create, enable, link, modify]}
+        - {field: category, equals: service.added}
+        - all:
+            - {field: category, equals: service.state}
+            - {field: after.enabled, equals: enabled}
+            - not: {field: before.enabled, equals: enabled}
+    explanation: A service can start automatically and keep running after installation.
+    recommendation: Check what the service runs, as which user, and whether you need it to start automatically.
+    false_positives: Expected for server software.
+  - id: INS-REPO-001
+    version: 1
+    title: Package sources or signing keys are affected
+    category: package-repository
+    level: review
+    confidence: high
+    match:
+      any:
+        - {field: category, equals: repo.change}
+        - all:
+            - {field: class, equals: OBSERVED}
+            - {field: attr.implies, regex: '(^|,)repo\.change(,|$)'}
+    explanation: A package source can supply updates for any package on the system. A signing key decides which sources are trusted.
+    recommendation: Confirm the address and the key with the publisher, and limit the key to that source with signed-by.
+    false_positives: Vendors commonly distribute updates through their own repository.
+  - id: INS-PERM-001
+    version: 1
+    title: Permissions or ownership may change
+    category: permission-change
+    level: info
+    confidence: high
+    match:
+      any:
+        - all:
+            - {field: category, in: [perm.change, owner.change]}
+            - {field: class, equals: PREDICTED}
+        - {field: category, in: [file.mode, file.owner]}
+    explanation: Permissions and ownership decide who can read, change or run files.
+    recommendation: Check that the new values are no broader than needed.
+    false_positives: Installers routinely set permissions on their own files.
+  - id: INS-PERM-002
+    version: 1
+    title: Special or broad permissions
+    category: permission-change
+    level: review
+    confidence: high
+    match:
+      any:
+        - {field: attr.special, exists: true}
+        - {field: attr.capabilities, exists: true}
+        - all:
+            - {field: category, in: [perm.change, file.write]}
+            - {field: attr.mode, regex: '^([ugoa]*\+[rwx]*s|[ugoa]*\+[rwxs]*t?|0?[2467][0-7]{3}|0?[0-7]?[0-7]{2}[2367]|[oa]\+[rx]*w[rx]*)$'}
+            - {field: attr.mode, regex: '(s|^0?[2467][0-7]{3}$|[2367]$|^[oa]\+.*w)'}
+    explanation: Setuid and setgid programs run with their owner's rights, capabilities grant parts of root's power, and world-writable files can be changed by any local user.
+    recommendation: Confirm that the program needs this and that its source is trusted.
+    false_positives: A few system tools need setuid. World-writable temporary directories with the sticky bit are normal.
+  - id: INS-PERM-003
+    version: 1
+    title: A program or automatically used file can be changed by any user
+    category: permission-change
+    level: issue
+    confidence: high
+    match:
+      all:
+        - {field: class, in: [OBSERVED, DECLARED]}
+        - {field: attr.special, regex: 'world-writable'}
+        - {field: attr.type, equals: file}
+        - any:
+            - {field: attr.executable, equals: "true"}
+            - {field: attr.implies, exists: true}
+            - {field: attr.mode, regex: '[1357]'}
+    explanation: The recorded permissions let any local user replace code that other users or the system may run.
+    recommendation: Remove write permission for others, and report it to the publisher.
+    false_positives: Access may still be blocked by a parent directory that other users cannot enter.
+  - id: INS-EXEC-001
+    version: 1
+    title: Executable in an unusual location
+    category: unexpected-executable
+    level: review
+    confidence: medium
+    match:
+      any:
+        - {field: category, equals: file.executable}
+        - all:
+            - {field: category, in: [file.added, file.content]}
+            - {field: class, equals: OBSERVED}
+            - {field: attr.unusual_location, equals: "true"}
+    explanation: The program is outside the directories where Debian packages normally place programs.
+    recommendation: Check which software it belongs to.
+    false_positives: Third-party software commonly uses /opt or /usr/local.
+  - id: INS-SCHED-001
+    version: 1
+    title: A scheduled task is registered
+    category: scheduled-task
+    level: review
+    confidence: high
+    match:
+      any:
+        - {field: category, equals: schedule.register}
+        - all:
+            - {field: class, equals: OBSERVED}
+            - {field: attr.implies, regex: '(^|,)schedule\.register(,|$)'}
+    explanation: A scheduled task runs later without interaction.
+    recommendation: Check what it runs, when, and as which user.
+    false_positives: Maintenance tasks such as log rotation are common.
+  - id: INS-NET-001
+    version: 1
+    title: New socket not limited to this computer
+    category: network-binding
+    level: review
+    confidence: high
+    match:
+      all:
+        - {field: category, equals: socket.added}
+        - {field: attr.scope, in: [all_addresses, specific_address]}
+        - not: {field: attr.ephemeral, equals: "true"}
+    explanation: A program listens on an address other than loopback. Whether other computers can reach it was not tested.
+    recommendation: If only local access is needed, configure the program to use 127.0.0.1, or check the firewall.
+    false_positives: Expected for servers. The socket may belong to unrelated software started in between.
+  - id: INS-DYN-001
+    version: 1
+    title: Commands that are only known at run time
+    category: dynamic-behaviour
+    level: review
+    confidence: high
+    match:
+      all:
+        - {field: category, equals: dynamic.command}
+        - not: {field: attr.input_source, equals: download}
+    explanation: The script builds a command while it runs, so static analysis cannot show what it does.
+    recommendation: Read the surrounding code and find out where the values come from.
+    false_positives: Often used harmlessly to choose between sudo and direct execution.
+  - id: INS-DYN-002
+    version: 1
+    title: Downloaded code runs without being saved first
+    category: dynamic-behaviour
+    level: review
+    confidence: high
+    match:
+      all:
+        - {field: category, equals: dynamic.command}
+        - {field: attr.input_source, equals: download}
+    explanation: The script passes a download straight to a shell. The downloaded code was not part of this analysis and can differ on every run.
+    recommendation: Download that script separately, inspect it, and run the copy you inspected.
+    false_positives: A common installation method, which does not by itself indicate harm.
+  - id: INS-DYN-003
+    version: 1
+    title: Targets that could not be determined
+    category: dynamic-behaviour
+    level: info
+    confidence: high
+    match:
+      all:
+        - {field: class, equals: PREDICTED}
+        - {field: certainty, equals: unresolved}
+        - not: {field: category, equals: dynamic.command}
+    explanation: These operations act on values that are only known at run time.
+    recommendation: Check them by hand if they matter to you.
+    false_positives: Normal in scripts that support several systems.
+  - id: INS-DL-001
+    version: 1
+    title: Additional downloads
+    category: external-download
+    level: info
+    confidence: high
+    match:
+      all:
+        - {field: category, equals: net.download}
+    explanation: The installer needs content that was not part of this analysis.
+    recommendation: Inspect the downloaded files separately, and compare checksums published by the vendor.
+    false_positives: Normal for small bootstrap installers.
+  - id: INS-DL-002
+    version: 1
+    title: Download without transport protection
+    category: external-download
+    level: review
+    confidence: high
+    match:
+      all:
+        - {field: category, equals: net.download}
+        - any:
+            - {field: attr.tls_verification, equals: disabled}
+            - {field: subject.value, regex: '^(http|ftp)://'}
+    explanation: The download is unencrypted or certificate checks are turned off, so it could be altered on the way.
+    recommendation: Prefer HTTPS with verification, or check a signature.
+    false_positives: Acceptable when the content is verified with a signature afterwards, as APT does.
+  - id: INS-REMOVE-001
+    version: 1
+    title: Recursive removal of a broad location
+    category: broad-removal
+    level: review
+    confidence: medium
+    match:
+      all:
+        - {field: category, equals: file.remove}
+        - {field: attr.recursive, equals: "true"}
+        - {field: subject.value, regex: '^(/|~|/(bin|boot|etc|home|lib|lib64|opt|root|sbin|srv|usr|var)|/usr/(bin|lib|local|sbin|share)|/var/(lib|log)|/home/[^/]+|"?\$\{?[A-Za-z_]+\}?"?/?\*?)$'}
+    explanation: The command could remove a large part of the system or of a home directory, for example if a variable is empty.
+    recommendation: Check the exact path and any variable in it before running the script.
+    false_positives: A variable may always hold a narrow path.
+  - id: INS-PKG-001
+    version: 1
+    title: Package contains unusual archive entries
+    category: package-structure
+    level: review
+    confidence: high
+    match:
+      all:
+        - {field: category, equals: package.unsafe_entry}
+    explanation: The package holds an entry that packages do not normally need, such as a path outside its root or a device.
+    recommendation: Do not install the package before its publisher has explained the entry.
+    false_positives: Unusual build tools can create odd but harmless entries.
+  - id: INS-MATCH-001
+    version: 1
+    title: Differences that match no declaration or prediction
+    category: unmatched-change
+    level: info
+    confidence: medium
+    match:
+      all:
+        - {field: category, equals: correlation.unmatched}
+        - not: {field: attr.implies, exists: true}
+        - not: {field: attr.special, exists: true}
+        - not: {field: attr.executable, equals: "true"}
+    explanation: These differences are not explained by the inspected artifact. Other activity between the snapshots can cause them.
+    recommendation: Take the snapshots close together and avoid other activity in between.
+    false_positives: Logs, caches, updates and other running software regularly cause this.
+  - id: INS-MATCH-002
+    version: 1
+    title: Differences that contradict the declaration or prediction
+    category: unmatched-change
+    level: review
+    confidence: medium
+    match:
+      all:
+        - {field: category, equals: correlation.conflicting}
+    explanation: Something changed in another way than the artifact declares or was predicted to do.
+    recommendation: Compare the listed evidence, for example whether an installed file differs from the package's own copy.
+    false_positives: Maintainer scripts and configuration tools often adjust files after installation.
+  - id: INS-MATCH-003
+    version: 1
+    title: Unmatched difference in a sensitive place
+    category: unmatched-change
+    level: review
+    confidence: medium
+    match:
+      all:
+        - {field: category, equals: correlation.unmatched}
+        - any:
+            - {field: attr.implies, exists: true}
+            - {field: attr.special, exists: true}
+            - {field: attr.executable, equals: "true"}
+    explanation: A program, service, scheduled task, startup file or package source changed, and the inspected artifact does not account for it.
+    recommendation: Find out which software made the change.
+    false_positives: Dependencies and unrelated updates also change such files.
+  - id: INS-COV-001
+    version: 1
+    title: Evidence is incomplete
+    category: incomplete-evidence
+    level: info
+    confidence: high
+    match:
+      all:
+        - {field: class, equals: UNKNOWN}
+        - not: {field: category, prefix: "correlation."}
+    explanation: Part of the evidence was unavailable or could not be interpreted. Nothing can be concluded about that part.
+    recommendation: Read the listed reasons. A different scope or another method may close the gap.
+    false_positives: Files that only root can read are always listed here.
+  - id: INS-COV-002
+    version: 1
+    title: Operations that the snapshots could not check
+    category: incomplete-evidence
+    level: info
+    confidence: high
+    match:
+      all:
+        - {field: category, in: [correlation.insufficient, correlation.incompatible_scope]}
+    explanation: The snapshots cannot confirm or rule out these operations.
+    recommendation: Create both snapshots with --for so that they include the artifact's paths.
+    false_positives: Downloads and privilege requests never leave a snapshot trace.
