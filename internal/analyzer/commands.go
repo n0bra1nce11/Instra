@@ -343,3 +343,38 @@ func (w *walker) runSource(label, src string, line int, sc scope) {
 	sc.piped, sc.hdoc = false, nil
 	w.runUnit(u, sc, w.dir)
 }
+
+// PathCategories returns the categories, besides file.write, that writing to an
+// absolute path implies. Package inspection and comparison share it so that the
+// same path is always described the same way.
+func PathCategories(p string) []string {
+	var out []string
+	if isStartupFile(p) {
+		out = append(out, "shell.startup")
+	}
+	if isRepoFile(p) {
+		out = append(out, "repo.change")
+	}
+	if strings.HasPrefix(p, "/etc/cron") || strings.HasPrefix(p, "/var/spool/cron") || strings.HasSuffix(p, ".timer") && strings.Contains(p, "/systemd/") {
+		out = append(out, "schedule.register")
+	}
+	if UnitName(p) != "" {
+		out = append(out, "service.register")
+	}
+	return out
+}
+
+// UnitName returns the systemd unit a path defines, or "".
+func UnitName(p string) string {
+	base := path.Base(p)
+	dir := path.Base(path.Dir(p))
+	if strings.Contains(p, "/systemd/") && (dir == "system" || dir == "user") && hasUnitSuffix(base) {
+		return base
+	}
+	return ""
+}
+
+// Describe returns the standard explanation and relevance for a category.
+func Describe(category string) (explanation, relevance string) {
+	return about[category][0], about[category][1]
+}
