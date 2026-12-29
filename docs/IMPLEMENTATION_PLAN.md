@@ -35,6 +35,7 @@
 
 - [ ] Write the named tests and run them; confirm they fail for the expected reason.
 - [ ] Implement the interfaces listed.
+- [ ] Meet the approved amendments (ARCHITECTURE §17) that name this task.
 - [ ] Run the task's tests, then `make check`; fix failures at the cause.
 - [ ] Update affected docs and PROGRESS.md; commit with the message given.
 
@@ -76,7 +77,7 @@ Commit: `feat: add evidence model and output sanitising`
 - `TestStateDirRefusals`: symlink, group-writable and foreign-owned (injected stat) directories.
 - `TestPermissions`: directory 0700; database, WAL and backup 0600.
 - `TestMigrateRollsBackOnFailure`, `TestNewerSchemaRefused`, `TestBackupBeforeMigration`.
-- `TestAbortLeavesNoRows`; `TestDeleteReferencedSnapshotRefused`; `TestDatabaseLimitBlocksWrites`.
+- `TestAbortLeavesNoRows`; `TestDeleteReferencedSnapshotRefused`; `TestDatabaseLimitBlocksWrites`; `TestDeleteWorksAtLimit`; `TestBackupRestores`; `TestTwoProcessesReadAndWrite`; `TestJournalBounded`.
 - `TestHostileNamesAreData`: `'; DROP TABLE assessments;--` round-trips.
 - `TestConfigRejectsUnknownKeysAndNonLoopback`.
 
@@ -137,7 +138,7 @@ Commit: `feat: inspect Debian packages without extraction`
 **Produces:** `app.New(Config, *storage.Store, Deps) *App`; `App.Inspect(ctx, name string, f *os.File, InspectOptions) (assessment.Assessment, error)`. File type is decided by content, not extension.
 
 - `TestInspectScriptCLI`, `TestInspectDebCLI`: text and JSON; saved, then shown by `history` and `assessment show`.
-- `TestExitCodes`: 0, 1, 2, 5; `TestStdoutIsPureJSON`; `TestHostileFilenameSafeInTerminal`; `TestRefusesFIFOAndDirectory`; `TestNoSave`; `TestRefusesRoot` (injected uid).
+- `TestExitCodes`: 0, 1, 2, 5; `TestStdoutIsPureJSON`; `TestHostileFilenameSafeInTerminal`; `TestRefusesFIFOAndDirectory`; `TestNoSave`; `TestRefusesRoot` (injected uid; no flag or variable changes it in a release build).
 
 Commit: `feat: add artifact inspection commands`
 
@@ -155,7 +156,9 @@ Commit: `feat: add artifact inspection commands`
 
 - `TestMetadataAndHash`; `TestSymlinkRecordedNotFollowed`; `TestDirectorySwappedForSymlink` (hook between list and open).
 - `TestSensitivePathsProtected`: metadata-only paths are listed but never opened; excluded paths are not listed; both hold when named as a root or target. Public apt keyrings are hashed.
-- `TestTargets`: present and absent targets recorded; `/bin/x` resolved through the root alias; a target below a symlinked directory is not followed.
+- `TestTargets`: present and absent targets recorded; `/bin/x` resolved through the root alias; a target below a symlinked directory is not followed; a target directory is not descended; targets outside the boundary are not touched without approval; targets outside approved roots are not hashed.
+- `TestUnstableFile`: a file changed while hashing is marked unstable, with no hash.
+- `TestIssueTruncationIsRecorded`; `TestFilesystemIdentityRecorded`.
 - `TestDeniedDirectoryIsPartial`; `TestFIFODoesNotBlock`; `TestOddFilenames`; `TestLimitsRecorded`; `TestHashBudgetIsDeterministic`; `TestCancellation` (under 1 s); `TestRefusesVirtualFilesystems`; `TestMissingRootIsReported`.
 
 Commit: `feat: collect scoped filesystem metadata`
@@ -180,7 +183,7 @@ Commit: `feat: add package, service, socket and configuration snapshots`
 **Produces:** `diff.Compare(ctx, a, b diff.Side, Options) (Result, error)`; `Side{Meta, Items func(Component) iter.Seq2[Item, error]}`; `Result{Changes, Unavailable, CoverageChanges, Limitations}`.
 
 - `TestFileChanges`, `TestPackageChanges`, `TestServiceChanges`, `TestSocketChanges`, `TestConfigChanges`: each category, before and after.
-- `TestUnavailableIsNotRemoved`; `TestDeniedDirectoryIsUnknown`; `TestScopeChange`; `TestMissingHashIsUnknown`; `TestAbsentTargetThenPresentIsAdded`; `TestMetadataOnlyChange`; `TestMtimeOnlyIsNoChange`; `TestIncompatibleHosts`; `TestSelfCompareEmpty`; `TestDeterministic` (shuffled insert order); `TestLargeCompareMemory` (200,000 items a side, bounded heap).
+- `TestUnavailableIsNotRemoved`; `TestDeniedDirectoryIsUnknown`; `TestScopeChange`; `TestMissingHashIsUnknown`; `TestAbsentTargetThenPresentIsAdded`; `TestMetadataOnlyChange`; `TestTruncatedCoverageBlocksAbsence`; `TestUnstableIsUnknown`; `TestFilesystemReplaced`; `TestDifferentUser`; `TestMtimeOnlyIsNoChange`; `TestIncompatibleHosts`; `TestSelfCompareEmpty`; `TestDeterministic` (shuffled insert order); `TestLargeCompareMemory` (200,000 items a side, bounded heap).
 
 Commit: `feat: compare snapshots deterministically`
 
@@ -194,7 +197,7 @@ Commit: `feat: compare snapshots deterministically`
 
 **Produces:** `correlation.Correlate(predicted []evidence.Evidence, d diff.Result, Context) []evidence.Evidence`, with the outcome in `Attributes["outcome"]`.
 
-- One table test per outcome in §9, plus `TestMergedUsr`, `TestHomeMapping`, `TestDirectoryPrefixBoundary` (`/opt/a` does not match `/opt/ab`), `TestDownloadIsInsufficient`.
+- One table test per outcome in §9, plus `TestOperationSemantics` (create, modify, delete, mode, owner, link, enable against each kind of change), `TestMergedUsr`, `TestHomeMapping`, `TestDirectoryPrefixBoundary` (`/opt/a` does not match `/opt/ab`), `TestDownloadIsInsufficient`.
 - `TestNoCausalWording`: no explanation contains "caused", "because of the installer" or "proves".
 
 Commit: `feat: correlate predictions with observed changes`
@@ -235,7 +238,7 @@ Commit: `feat: add comparison assessments and reports`
 
 **Produces:** `auth.Manager.Exchange(token) (Session, error)`; `api.New(*app.App, *auth.Manager, Options) http.Handler`; `Jobs.Start(kind, func(ctx, Progress) (any, error)) (ID, error)`.
 
-- `TestTokenSingleUseAndExpiry`; `TestIdleExpiry`; `TestExchangeRateLimit`; `TestEveryDataRouteRequiresSession` (walks the route table; cookie alone and key alone are both refused).
+- `TestTokenSingleUseAndExpiry` (including 50 concurrent exchanges, one success); `TestLogoutRevokes`; `TestKeysDieWithServer`; `TestNoSecretsInLogs`; `TestIdleExpiry`; `TestExchangeRateLimit`; `TestEveryDataRouteRequiresSession` (walks the route table; cookie alone and key alone are both refused).
 - `TestHostAndOrigin`: `evil.test`, `127.0.0.1.evil.test`, missing and `null` origin; `TestSecurityHeaders`; `TestNonLoopbackRefused`; `TestBodyLimit`; `TestSlowClientTimeout`.
 - `TestJobCancelAndLimit`; `TestShutdownCleansTemp`; `TestStaticPathTraversal`.
 
@@ -304,7 +307,7 @@ Commit: `perf: record measured benchmarks`
 
 **Files:** `docs/{SECURITY_REVIEW,DEPENDENCY_LICENSES}.md`, `THIRD_PARTY_NOTICES.txt`
 
-- Each threat T1–T20 mapped to a passing test or recorded residual risk; `govulncheck`, `npm audit`, licence compatibility; longer fuzz runs; `strace` confirms inspection starts no process and opens no network connection. All critical and high findings fixed.
+- Each threat T1–T23 mapped to a passing test or recorded residual risk; `govulncheck`, `npm audit`, licence compatibility; longer fuzz runs; `strace` confirms inspection starts no process and opens no network connection. All critical and high findings fixed.
 
 Commit: `security: complete V1 security review`
 

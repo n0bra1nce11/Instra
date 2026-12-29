@@ -1,6 +1,6 @@
 # Instra V1 — Threat Model
 
-Status: awaiting owner approval (2026-12-29). Controls are design commitments
+Status: approved with amendments (2026-12-29). Controls are design commitments
 until [SECURITY_REVIEW.md](SECURITY_REVIEW.md) records how each was verified.
 
 ## Assets
@@ -32,7 +32,7 @@ defend against that. The database is ordinary local storage, not tamper-proof.
 |---|---|---|---|
 | T1 | A malicious script gets executed during analysis | AST only; no `interp`/`expand`; no artifact-derived subprocess arguments; import and canary tests | Parser defects |
 | T2 | A script hides behaviour from static analysis | Unresolved constructs become evidence and a finding; limitations always shown | **High by nature:** static analysis can be evaded |
-| T3 | Deep nesting exhausts the parser stack, which Go cannot recover from | 1 MiB limit; adversarial nesting tests against the real parser; lower limit or depth gate if stack use exceeds 256 MiB | Unknown pathological grammar |
+| T3 | Deep nesting exhausts the parser stack, which Go cannot recover from | 1 MiB limit; the parser's own 10,000-level cap, tested with a 256 MiB stack; 3-level limit on nested `sh -c` | Unknown pathological grammar |
 | T4 | A malformed `.deb` crashes or confuses the parser | Strict member order and sizes; bounded reads; fuzz tests for `ar`, control and status parsers | Decoder defects |
 | T5 | Archive traversal, or link abuse | Nothing is extracted; unsafe names and links are reported | None known by design |
 | T6 | Decompression bomb | Limits on output, entries, dictionary size and time, checked while streaming | CPU use up to the time limit |
@@ -49,6 +49,9 @@ defend against that. The database is ordinary local storage, not tamper-proof.
 | T17 | A subprocess is hijacked | Only `/usr/bin/systemctl`, absolute path, fixed arguments, environment limited to a validated `XDG_RUNTIME_DIR`, output and time limits | A compromised host binary |
 | T18 | Dependency compromise | Few pinned dependencies; `go.sum` and lockfile; `govulncheck` and `npm audit`; SHA-pinned CI actions with read-only tokens | Undisclosed compromise |
 | T19 | **Misleading conclusions** | Class and certainty on all evidence; no score; no safety claims (tested wording); unavailable is never "removed"; causation statement | Readers may still over-trust results |
+| T21 | A hostile artifact steers a snapshot towards private files | Declared paths are only candidates: normalised, protected-path checks, boundary approval, preview; metadata only, never recursive | A user can approve a harmful path |
+| T22 | An incomplete or unstable snapshot yields false "removed" or "unchanged" claims | Complete denied-directory list or an explicit "truncated" flag; stable-read check; per-root filesystem identity | A change that restores all metadata during a read |
+| T23 | Storage exhaustion blocks recovery | Page cap, journal cap, free-space check, deletion reserve | A full disk caused by others |
 | T20 | A shared report leaks host details | Hostname and username omitted unless requested; home shown as `~`; preview before export | Paths may identify projects |
 
 ## Accepted limitations
@@ -56,6 +59,10 @@ defend against that. The database is ordinary local storage, not tamper-proof.
 - Changes made and undone between snapshots are invisible.
 - A rootkit or altered kernel can lie to collectors.
 - Paths outside scope, and root-only paths, are not observed.
-- An artifact's declared paths can steer `--for` snapshots, but only to metadata
-  and hashes the user can already read, under the same protections.
+- Path-based protection knows names, not contents: a secret stored under an
+  unrecognised name inside an approved root is hashed, and its name recorded.
+- Processing limits are cooperative: they are checked between bounded steps, not
+  enforced by the kernel. See ARCHITECTURE §17.7.
+- A compromised browser, a browser extension, or any process running as the same
+  user can act as the user. Instra cannot prevent that.
 - Package signatures and publisher identity are not verified.

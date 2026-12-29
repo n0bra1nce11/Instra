@@ -1,6 +1,7 @@
 # Instra V1 — Technical Design
 
-Status: **awaiting owner approval** (2026-12-29). Companion documents: [PRD.md](PRD.md),
+Status: **approved with amendments** (2026-12-29). Section 17 holds the owner's
+mandatory amendments and prevails wherever it differs from an earlier section. Companion documents: [PRD.md](PRD.md),
 [THREAT_MODEL.md](THREAT_MODEL.md), [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md).
 
 ## 1. Intent
@@ -194,8 +195,8 @@ whole is never a default root.
 development host, 24,525 of 1,007,965 packaged paths. So
 `snapshot create --for app.deb` (or `--for assessment-001`) also records the exact
 paths that artifact declares or predicts, **including that a path is absent**.
-Target paths are untrusted: the same exclusions, device rules and no-symlink
-rules apply. The workspace offers the same choice. The normal workflow is:
+Target paths are untrusted and need authorisation; see §17.1. The workspace offers
+the same choice. The normal workflow is:
 
 ```
 instra inspect app.deb                                    -> assessment-001
@@ -262,6 +263,7 @@ run through `sudo` may have used another home.
 | `consistent` | the prediction and the observed change match |
 | `not_observed` | the target was fully in scope on both sides and did not change |
 | `unmatched` | an observed change has no matching prediction |
+| `conflicting` | the target changed, but not in the predicted way (e.g. predicted a write, observed a removal) |
 | `insufficient` | the prediction is unresolved or snapshots cannot show it (e.g. a download) |
 | `incompatible_scope` | the target was outside or incomplete in either scope |
 
@@ -299,7 +301,7 @@ initial categories in the mission.
 
 SQLite through `modernc.org/sqlite`: WAL, foreign keys on, parameterised queries
 only, embedded forward-only migrations, each in a transaction. Before migrating
-an existing database Instra makes a backup copy. A database newer than the binary
+an existing database Instra makes a SQLite-aware backup (§17.5). A database newer than the binary
 is refused.
 
 Location: `${XDG_STATE_HOME:-~/.local/state}/instra` (mode 0700, files 0600).
@@ -342,8 +344,7 @@ Results go to stdout; progress and warnings go to stderr. JSON has a top-level
 `schema_version`. All artifact-controlled text is stripped of terminal control
 and bidirectional characters before display.
 
-Instra refuses to run as root. `--allow-root` exists for containers on
-everything except `instra ui`.
+Release builds always refuse to run as root (§17.4).
 
 ## 13. Local web workspace
 
@@ -421,8 +422,7 @@ Not settled by the mission; correct any you disagree with.
 1. **Licence: GPL-3.0-only**, matching LocalOps.
 2. **Pure-Go SQLite** instead of LocalOps' CGO driver.
 3. **One-time launch URL** instead of LocalOps' stored passphrase.
-4. **Refuses root**, except explicitly in containers. Snapshots therefore report
-   root-only paths as denied.
+4. **Refuses root.** Snapshots therefore report root-only paths as denied.
 5. **Uploads only** in the web workspace; no server-side path picker.
 6. **No automatic deletion** by default; a size limit instead.
 7. **Sensitive-path protection cannot be switched off**; some paths are
@@ -433,3 +433,102 @@ Not settled by the mission; correct any you disagree with.
 
 Internal file layout, component composition and test helpers are left to the
 implementer.
+
+## 17. Approved amendments
+
+Binding requirements from the owner's approval. Each has regression tests.
+
+### 17.1 Artifact-derived snapshot scope
+
+An artifact can *suggest* paths; only the user can *authorise* them.
+
+1. Each path is decoded, must be absolute, and is cleaned textually. Root aliases
+   (`/bin -> usr/bin`) are applied from a fixed list only. NUL, `..` and
+   over-long paths are rejected.
+2. Protected paths are checked before and after aliasing. Nothing overrides them.
+3. **Boundary.** Targets under the approved roots, or under `/usr`, `/opt`, `/etc`
+   and `/var/lib/systemd`, are accepted. Any other target (home, `/srv`, `/var`,
+   `/root`, ...) is recorded as `not_authorized` and never touched unless the user
+   passes `--approve-target PATH` or lists it in `snapshot.approved_targets`.
+4. `instra snapshot scope --for X` previews accepted, unapproved, protected and
+   rejected targets without touching the filesystem. The workspace shows the same
+   preview before creation. At most 20,000 targets.
+5. Targets get metadata only. They are hashed only if an approved root already
+   covers them, or the user gives `--hash-targets`.
+6. A target directory is recorded as itself and never listed.
+7. Targets use the same `openat`/`O_NOFOLLOW` walk, filesystem-type and
+   special-file rules as roots. A symlinked parent, other than a known root alias,
+   makes the target unavailable.
+
+Path protection recognises names, not contents. Names themselves can be private,
+so every snapshot is treated as private data.
+
+### 17.2 Snapshot correctness
+
+- Coverage keeps **every** unreadable or skipped directory up to 20,000. Beyond
+  that it sets `coverage_truncated`, and comparison then makes no absence claim in
+  that component.
+- A file's `size, mtime, ctime, inode` are compared before and after hashing. A
+  mismatch is retried once, then recorded as `unstable` without a hash. A directory
+  that changes while listed is marked unstable, which blocks absence claims in it.
+- Each root records filesystem type and ID. If they differ between snapshots,
+  another filesystem is mounted there: changes beneath it are `UNKNOWN`.
+- Host and user contexts are compared as in §8.
+- A snapshot is collected in memory (bounded by its entry limits) and written in
+  one transaction. Cancellation or a crash leaves nothing behind.
+
+### 17.3 Correlation semantics
+
+Every operation has an *effect*: `create`, `modify`, `remove`, `mode`, `owner`,
+`link`, `install`, `enable`, `repo`, `schedule`. A match needs the same subject
+**and** a compatible effect; the same subject with an incompatible effect is
+`conflicting`. A write is compatible with added or changed content; it says
+nothing about mode. Confidence of a correlation is the lowest of its inputs, and
+conditional or unresolved predictions never yield `not_observed` with high
+confidence. A correlation is never input to another correlation.
+
+### 17.4 Root
+
+Release builds refuse to start with effective UID 0, and no flag changes that.
+Only binaries compiled with the `instra_isolated_test` build tag can run as root,
+and then only with `INSTRA_ISOLATED_TEST=1` set. Instra never calls `sudo`,
+`pkexec` or similar.
+
+### 17.5 Storage limits
+
+| File | Limit | Mechanism |
+|---|---|---|
+| `instra.db` | 2 GiB (configurable) | `max_page_count` |
+| Write-ahead log | about the largest transaction; truncated to 64 MiB after | `journal_size_limit`, checkpoints |
+| Migration backup | one, at most the database size | `VACUUM INTO`; needs that much free space, plus 64 MiB |
+| Upload directory | 1 GiB | counted before accepting a body |
+
+Deletion gets a 64 MiB reserve above the database limit, so it works when the
+limit is reached. Freed pages are returned with incremental vacuum. The last
+migration backup is replaced only after the next one succeeds. `instra doctor`
+runs an integrity check and explains restoration. The CLI and server share the
+database through WAL, a 10 s busy timeout and `BEGIN IMMEDIATE`.
+
+### 17.6 Sessions
+
+The token exchange is an atomic compare-and-clear. Logout revokes a session. All
+secrets live only in process memory, so a restart invalidates everything. Static
+files and the exchange route are the only unauthenticated routes.
+
+### 17.7 What limits guarantee
+
+Size, entry, output, dictionary, depth and evidence limits are hard. **Time limits
+are cooperative**: input readers and tree walks check them at most every 64 KiB of
+input or 1 MiB of output, and tests measure the overrun on adversarial input. They
+are not kernel-enforced, and documentation must not call them guaranteed.
+
+### 17.8 Privacy and lossless names
+
+- The raw bytes of a filename are needed for correct comparison. They are kept only
+  in `snapshot_items` in the private database.
+- Everything else (evidence, findings, API, CLI, logs, reports) gets a reversible
+  escaped form that has also passed redaction. If redaction changes a name, the
+  item is marked `redacted`; correct comparison is unaffected.
+- Reports replace the home directory with `~` and omit host and user names unless
+  `--include-host` is given.
+- Redaction is best effort and is described that way everywhere.
