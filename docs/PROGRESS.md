@@ -22,9 +22,10 @@ Updated 2026-12-29. Branch `feat/v1`; local commits only.
 | 16–18 Web workspace | done | ten pages, 65 component and page tests |
 | 19 Browser tests | done | 12 Playwright tests, axe in both themes, widths 360, 768 and 1440 |
 | Review gate C | done | 16 findings (none critical, 5 important), all fixed; regression tests in `internal/api/gatec_test.go` and `web/src/pages/pages.test.tsx` |
-| 20 Benchmarks | open | |
-| 21 Security and dependency review | open | |
-| 22 Packaging and acceptance | open | |
+| 20 Benchmarks | done | `docs/BENCHMARKS.md`; package inspection became five times faster |
+| 21 Security and dependency review | done | `docs/SECURITY_REVIEW.md` |
+| 22 Packaging and acceptance | done | reproducible archive, smoke test, `docs/V1_ACCEPTANCE_REVIEW.md` |
+| Final review | running | whole branch |
 
 ## Held: analyser findings of review gate A
 
