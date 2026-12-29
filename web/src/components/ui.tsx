@@ -12,7 +12,7 @@ import {
   Telescope,
   TriangleAlert,
 } from 'lucide-react'
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { ApiError } from '../api/client'
 import type { EvidenceClass, Level, Status } from '../api/types'
 import { count, sentence, words } from '../format'
@@ -378,11 +378,29 @@ export function Select({
   )
 }
 
-export function More({ more, loading }: { more: (() => void) | undefined; loading: boolean }) {
-  if (!more) return null
-  return (
-    <button type="button" className="btn" onClick={more} disabled={loading}>
-      Show more
-    </button>
-  )
+export function More({ more }: { more: (() => void) | undefined }) {
+  const [used, setUsed] = useState(false)
+  const end = useRef<HTMLParagraphElement>(null)
+  const finished = used && !more
+  useEffect(() => {
+    if (finished) end.current?.focus() // the button that had it is gone
+  }, [finished])
+  if (more)
+    return (
+      <button
+        type="button"
+        className="btn"
+        onClick={() => {
+          setUsed(true)
+          more()
+        }}
+      >
+        Show more
+      </button>
+    )
+  return finished ? (
+    <p ref={end} tabIndex={-1} className="hint outline-none">
+      All rows are shown.
+    </p>
+  ) : null
 }

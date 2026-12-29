@@ -18,10 +18,10 @@ Updated 2026-12-29. Branch `feat/v1`; local commits only.
 | Review gate B | done | all 20 findings fixed with regression tests |
 | Review gate A | partly done | findings 1, 4, 6, 11, 12, 18, 19 and 20 fixed; analyser findings held, see below |
 | 14 Local server | done | sessions, host and origin checks, jobs, uploads |
-| 15 API | done | `docs/API.md` still to write |
-| 16–18 Web workspace | done | ten pages, 57 component and page tests |
+| 15 API | done | `docs/API.md` |
+| 16–18 Web workspace | done | ten pages, 65 component and page tests |
 | 19 Browser tests | done | 12 Playwright tests, axe in both themes, widths 360, 768 and 1440 |
-| Review gate C | open | |
+| Review gate C | done | 16 findings (none critical, 5 important), all fixed; regression tests in `internal/api/gatec_test.go` and `web/src/pages/pages.test.tsx` |
 | 20 Benchmarks | open | |
 | 21 Security and dependency review | open | |
 | 22 Packaging and acceptance | open | |

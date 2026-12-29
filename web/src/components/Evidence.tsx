@@ -1,6 +1,6 @@
 import { X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useSearchParams } from 'react-router'
 import { query } from '../api/client'
 import { usePages, useResource } from '../api/hooks'
 import type { Counts, Evidence, Finding } from '../api/types'
@@ -63,6 +63,16 @@ export function EvidenceLedger({
     (r) => ({ rows: r.evidence, next: r.next, total: r.total }),
   )
   const chosen = params.get('evidence') ?? undefined
+  const opener = useRef<Element>(null)
+  const remember = useCallback((from: Element) => {
+    opener.current = from
+  }, [])
+  const close = () => {
+    if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus()
+    else document.querySelector('h1')?.focus()
+    opener.current = null
+    choose()
+  }
   const choose = (id?: string) =>
     setParams(
       (p) => {
@@ -148,7 +158,15 @@ export function EvidenceLedger({
           ]}
         />
       </div>
-      {chosen && <EvidencePanel assessment={assessment} id={chosen} onChoose={choose} />}
+      {chosen && (
+        <EvidencePanel
+          assessment={assessment}
+          id={chosen}
+          onChoose={choose}
+          onClose={close}
+          onOpen={remember}
+        />
+      )}
       {list.error && <ErrorState error={list.error} retry={list.reload} />}
       {list.loading ? (
         <LoadingState what="Loading evidence" />
@@ -161,13 +179,14 @@ export function EvidenceLedger({
           </p>
           <DataTable
             caption="Evidence"
+            partial={list.more !== undefined}
             columns={columns}
             rows={list.rows}
             id={(e) => e.id}
             rowClass={(e) => `edge-${e.class}`}
             selected={chosen}
           />
-          <More more={list.more} loading={list.loading} />
+          <More more={list.more} />
         </>
       )}
     </Section>
@@ -191,19 +210,27 @@ function EvidencePanel({
   assessment,
   id,
   onChoose,
+  onClose,
+  onOpen,
 }: {
   assessment: string
   id: string
-  onChoose: (id?: string) => void
+  onChoose: (id: string) => void
+  onClose: () => void
+  onOpen: (from: Element) => void
 }) {
   const r = useResource<EvidencePage>(
     `assessments/${encodeURIComponent(assessment)}/evidence${query({ ids: id })}`,
   )
   const box = useRef<HTMLElement>(null)
   const e = r.data?.evidence?.[0]
+  const visit = useLocation().key // changes even when the same item is chosen again
   useEffect(() => {
-    if (e) box.current?.focus()
-  }, [e])
+    if (!e) return
+    const from = document.activeElement
+    if (from && from !== document.body && !box.current?.contains(from)) onOpen(from)
+    box.current?.focus()
+  }, [e, visit, onOpen])
   if (r.loading) return <LoadingState what="Loading this item" />
   if (r.error) return <ErrorState error={r.error} retry={r.reload} />
   if (!e) return <EmptyState title="This evidence is not stored with the assessment." />
@@ -220,7 +247,7 @@ function EvidencePanel({
           <h3 className="mono mt-1 text-base">{e.subject.value || '(empty)'}</h3>
           <p className="hint">{classMeaning(e.class)}</p>
         </div>
-        <button type="button" className="btn" onClick={() => onChoose()}>
+        <button type="button" className="btn" onClick={onClose}>
           <X size={15} aria-hidden />
           Close
         </button>

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"iter"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -254,9 +255,9 @@ func (s *Store) ListSnapshots(ctx context.Context, cursor int64, limit int) ([]S
 }
 
 // DeleteSnapshot removes a snapshot. If assessments use it, it fails with a
-// ReferencedError unless withAssessments is set, and then removes them too and
+// ReferencedError unless with names all of them, and then removes them too and
 // returns their IDs.
-func (s *Store) DeleteSnapshot(ctx context.Context, ref string, withAssessments bool) ([]string, error) {
+func (s *Store) DeleteSnapshot(ctx context.Context, ref string, with ...string) ([]string, error) {
 	n, err := s.snapshotNumber(ctx, ref)
 	if err != nil {
 		return nil, err
@@ -279,7 +280,7 @@ func (s *Store) DeleteSnapshot(ctx context.Context, ref string, withAssessments 
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if len(users) > 0 && !withAssessments {
+		if slices.ContainsFunc(users, func(u string) bool { return !slices.Contains(with, u) }) {
 			return &ReferencedError{makeID("snapshot", n), users}
 		}
 		for _, a := range ns {

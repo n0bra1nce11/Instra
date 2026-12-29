@@ -118,6 +118,7 @@ function Prune({ onDone }: { onDone: () => void }) {
           older_than_days: Number(days),
           dry_run: dry,
           confirm: !dry,
+          ...(dry ? {} : { ids: found }),
         },
       })
       if (dry) {

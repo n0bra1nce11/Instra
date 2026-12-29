@@ -33,7 +33,7 @@ export function Upload({ accept, noun, hint }: { accept?: string; noun: string; 
   const [file, setFile] = useState<File>()
   const [over, setOver] = useState(false)
   const go = useNavigate()
-  const work = useJob((j) => void go(`/assessments/${j.result?.['id']}`))
+  const work = useJob('inspection', (j) => void go(`/assessments/${j.result?.['id']}`))
   const empty = file?.size === 0
   return (
     <form
@@ -80,7 +80,10 @@ export function Upload({ accept, noun, hint }: { accept?: string; noun: string; 
       <button type="submit" className="btn btn-primary" disabled={!file || empty || work.running}>
         Inspect without running
       </button>
-      <Progress control={work} what={`Inspecting ${file?.name ?? 'the file'}`} />
+      <Progress
+        control={work}
+        what={`Inspecting ${(work.job?.label || file?.name) ?? 'the file'}`}
+      />
       {work.error && <ErrorState error={work.error} />}
     </form>
   )

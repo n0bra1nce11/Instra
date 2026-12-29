@@ -25,7 +25,7 @@ func TestTokenSingleUseUnderConcurrency(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 50 {
 		wg.Go(func() {
-			if _, err := m.Exchange(tok); err == nil {
+			if _, err := m.Exchange(tok, ""); err == nil {
 				ok.Add(1)
 			}
 		})
@@ -40,25 +40,25 @@ func TestTokenExpiryAndReplacement(t *testing.T) {
 	m, now := manager()
 	tok := m.Issue()
 	*now = now.Add(TokenLife + time.Second)
-	if _, err := m.Exchange(tok); !errors.Is(err, ErrToken) {
+	if _, err := m.Exchange(tok, ""); !errors.Is(err, ErrToken) {
 		t.Error("expired token accepted")
 	}
 	old := m.Issue()
 	fresh := m.Issue()
-	if _, err := m.Exchange(old); err == nil {
+	if _, err := m.Exchange(old, ""); err == nil {
 		t.Error("a replaced token still works")
 	}
-	if _, err := m.Exchange(fresh); err != nil {
+	if _, err := m.Exchange(fresh, ""); err != nil {
 		t.Error(err)
 	}
-	if _, err := New(time.Hour).Exchange(""); err == nil {
+	if _, err := New(time.Hour).Exchange("", ""); err == nil {
 		t.Error("empty token accepted before any was issued")
 	}
 }
 
 func TestBothSecretsNeeded(t *testing.T) {
 	m, _ := manager()
-	s, err := m.Exchange(m.Issue())
+	s, err := m.Exchange(m.Issue(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestBothSecretsNeeded(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
-	o, _ := m.Exchange(m.Issue())
+	o, _ := m.Exchange(m.Issue(), "")
 	if m.Check(s.Cookie, o.Key) {
 		t.Error("keys of different sessions can be mixed")
 	}
@@ -78,7 +78,7 @@ func TestBothSecretsNeeded(t *testing.T) {
 
 func TestIdleExpiryAndRevocation(t *testing.T) {
 	m, now := manager()
-	s, _ := m.Exchange(m.Issue())
+	s, _ := m.Exchange(m.Issue(), "")
 	for range 3 {
 		*now = now.Add(50 * time.Minute)
 		if !m.Check(s.Cookie, s.Key) {
@@ -89,7 +89,7 @@ func TestIdleExpiryAndRevocation(t *testing.T) {
 	if m.Check(s.Cookie, s.Key) {
 		t.Error("idle session still valid")
 	}
-	s, _ = m.Exchange(m.Issue())
+	s, _ = m.Exchange(m.Issue(), "")
 	m.Revoke(s.Cookie)
 	if m.Check(s.Cookie, s.Key) {
 		t.Error("revoked session still valid")
@@ -101,14 +101,39 @@ func TestExchangeRateLimit(t *testing.T) {
 	tok := m.Issue()
 	limited := false
 	for range 50 {
-		_, err := m.Exchange("guess")
+		_, err := m.Exchange("guess", "")
 		limited = limited || errors.Is(err, ErrLimited)
 	}
 	if !limited {
 		t.Error("guessing is not limited")
 	}
 	*now = now.Add(10 * time.Second)
-	if _, err := m.Exchange(tok); err != nil {
+	if _, err := m.Exchange(tok, ""); err != nil {
 		t.Errorf("someone else's guessing locked the user out: %v", err)
+	}
+}
+
+func TestSecondTabKeepsTheFirstSignedIn(t *testing.T) {
+	m := New(time.Hour)
+	a, _ := m.Exchange(m.Issue(), "")
+	b, err := m.Exchange(m.Issue(), a.Cookie)
+	if err != nil || b.Cookie != a.Cookie || b.Key == a.Key {
+		t.Fatalf("%v", err)
+	}
+	if !m.Check(a.Cookie, a.Key) || !m.Check(b.Cookie, b.Key) {
+		t.Error("a tab was signed out")
+	}
+	if c, _ := m.Exchange(m.Issue(), "planted"); c.Cookie == "planted" {
+		t.Error("an unknown cookie became a session")
+	}
+	for range maxKeys {
+		_, _ = m.Exchange(m.Issue(), a.Cookie)
+	}
+	if m.Check(a.Cookie, a.Key) {
+		t.Error("the number of keys is not limited")
+	}
+	m.Revoke(a.Cookie)
+	if m.Check(b.Cookie, b.Key) {
+		t.Error("signing out must end every tab")
 	}
 }

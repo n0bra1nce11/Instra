@@ -4,7 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"regexp"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
@@ -40,11 +44,12 @@ type jobs struct {
 	stop   context.CancelFunc
 	all    []*runningJob // oldest first
 	active map[string]int
+	log    *slog.Logger
 }
 
-func newJobs() *jobs {
+func newJobs(log *slog.Logger) *jobs {
 	ctx, stop := context.WithCancel(context.Background())
-	return &jobs{base: ctx, stop: stop, active: map[string]int{}}
+	return &jobs{base: ctx, stop: stop, active: map[string]int{}, log: log}
 }
 
 func (j *jobs) close() {
@@ -75,15 +80,41 @@ func (j *jobs) reserve(kind string) (release func(), err error) {
 
 type work func(ctx context.Context, progress func(stage string, done int)) (map[string]any, error)
 
+// jobID is chosen by the browser, so that it can cancel work whose answer it
+// never received.
+var jobID = regexp.MustCompile(`^[A-Za-z0-9-]{16,64}$`)
+
+// run calls f and turns a panic into an error, so that a defect ends one job
+// and not the server.
+func (j *jobs) run(kind string, f func() (map[string]any, error)) (result map[string]any, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			// The panic value may quote the artifact. The stack does not.
+			j.log.Error("a job stopped because of a defect", "kind", kind, "type", fmt.Sprintf("%T", p), "stack", string(debug.Stack()))
+			result, err = nil, &problem{http.StatusInternalServerError, "internal", "A defect in Instra stopped this task. Nothing was stored. The terminal shows the details.", nil}
+		}
+	}()
+	return f()
+}
+
 // start runs f in the background and takes over release.
-func (j *jobs) start(kind, label string, release func(), f work) (jobView, error) {
+func (j *jobs) start(q *http.Request, kind, label string, release func(), f work) (jobView, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.base.Err() != nil {
 		return jobView{}, &problem{http.StatusServiceUnavailable, "stopping", "Instra is shutting down.", nil}
 	}
+	if err := q.Context().Err(); err != nil { // cancelled while it was sent
+		return jobView{}, err
+	}
+	id := q.URL.Query().Get("job")
+	if id == "" {
+		id = rand.Text()
+	} else if !jobID.MatchString(id) || slices.ContainsFunc(j.all, func(x *runningJob) bool { return x.ID == id }) {
+		return jobView{}, invalid("Bad job ID.")
+	}
 	ctx, cancel := context.WithCancel(j.base)
-	r := &runningJob{jobView{ID: rand.Text(), Kind: kind, Label: label, State: "running", Started: time.Now().UTC()}, cancel}
+	r := &runningJob{jobView{ID: id, Kind: kind, Label: label, State: "running", Started: time.Now().UTC()}, cancel}
 	if len(j.all) >= keptJobs {
 		if i := slices.IndexFunc(j.all, func(x *runningJob) bool { return x.State != "running" }); i >= 0 {
 			j.all = slices.Delete(j.all, i, i+1)
@@ -92,10 +123,12 @@ func (j *jobs) start(kind, label string, release func(), f work) (jobView, error
 	j.all = append(j.all, r)
 	j.wg.Go(func() {
 		defer cancel()
-		result, err := f(ctx, func(stage string, done int) {
-			j.mu.Lock()
-			r.Stage, r.Done = stage, done
-			j.mu.Unlock()
+		result, err := j.run(kind, func() (map[string]any, error) {
+			return f(ctx, func(stage string, done int) {
+				j.mu.Lock()
+				r.Stage, r.Done = stage, done
+				j.mu.Unlock()
+			})
 		})
 		release()
 		j.mu.Lock()

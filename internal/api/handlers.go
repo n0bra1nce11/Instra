@@ -33,14 +33,18 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) error {
 	if err := read(w, r, &in); err != nil {
 		return err
 	}
-	x, err := s.auth.Exchange(in.Token)
+	old := ""
+	if c, err := r.Cookie(s.cookie); err == nil {
+		old = c.Value
+	}
+	x, err := s.auth.Exchange(in.Token, old)
 	if errors.Is(err, auth.ErrLimited) {
 		return &problem{http.StatusTooManyRequests, "too_many_attempts", err.Error(), nil}
 	}
 	if err != nil {
 		return &problem{http.StatusUnauthorized, "invalid_token", err.Error(), nil}
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: x.Cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode}) //nolint:gosec // loopback HTTP cannot use Secure
+	http.SetCookie(w, &http.Cookie{Name: s.cookie, Value: x.Cookie, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode}) //nolint:gosec // loopback HTTP cannot use Secure
 	return respond(w, http.StatusOK, object{"key": x.Key})
 }
 
@@ -49,10 +53,10 @@ func (s *Server) session(w http.ResponseWriter, _ *http.Request) error {
 }
 
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) error {
-	if c, err := r.Cookie(cookieName); err == nil {
+	if c, err := r.Cookie(s.cookie); err == nil {
 		s.auth.Revoke(c.Value)
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode}) //nolint:gosec // see signIn
+	http.SetCookie(w, &http.Cookie{Name: s.cookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode}) //nolint:gosec // see signIn
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -100,7 +104,7 @@ func (s *Server) inspect(w http.ResponseWriter, r *http.Request) error {
 	}
 	done := func() { remove(); release() }
 	label, _ := sanitize.Path(name)
-	v, err := s.jobs.start("inspection", label, done, func(ctx context.Context, _ func(string, int)) (map[string]any, error) {
+	v, err := s.jobs.start(r, "inspection", label, done, func(ctx context.Context, _ func(string, int)) (map[string]any, error) {
 		a, err := s.app.Inspect(ctx, name, f, app.InspectOptions{})
 		return object{"id": a.ID, "kind": a.Kind}, err
 	})
@@ -117,7 +121,7 @@ func (s *Server) listAssessments(w http.ResponseWriter, r *http.Request) error {
 	}
 	q := r.URL.Query()
 	kind := q.Get("kind")
-	if kind != "" && !slices.Contains(assessment.Kinds, assessment.Kind(kind)) {
+	if kind != "" && kind != "artifact" && !slices.Contains(assessment.Kinds, assessment.Kind(kind)) {
 		return invalid("Unknown kind.")
 	}
 	l, next, err := s.app.Store.ListAssessments(r.Context(), storage.AssessmentQuery{Kind: kind, Text: q.Get("q"), Cursor: cursor, Limit: limit})
@@ -223,10 +227,11 @@ func (s *Server) deleteAssessment(w http.ResponseWriter, r *http.Request) error 
 
 func (s *Server) prune(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		KeepLast int  `json:"keep_last"`
-		Days     int  `json:"older_than_days"`
-		DryRun   bool `json:"dry_run"`
-		Confirm  bool `json:"confirm"`
+		KeepLast int      `json:"keep_last"`
+		Days     int      `json:"older_than_days"`
+		DryRun   bool     `json:"dry_run"`
+		Confirm  bool     `json:"confirm"`
+		IDs      []string `json:"ids"` // the list the user confirmed
 	}
 	if err := read(w, r, &in); err != nil {
 		return err
@@ -234,10 +239,10 @@ func (s *Server) prune(w http.ResponseWriter, r *http.Request) error {
 	if in.KeepLast < 0 || in.Days < 0 || in.Days > 36500 || in.KeepLast == 0 && in.Days == 0 {
 		return invalid("Choose how many assessments to keep, an age in days, or both.")
 	}
-	if !in.DryRun && !in.Confirm {
+	if !in.DryRun && (!in.Confirm || in.IDs == nil) {
 		return &problem{http.StatusBadRequest, "confirmation_required", "Confirm the deletion.", nil}
 	}
-	ids, err := s.app.Store.Prune(r.Context(), storage.Policy{KeepLast: in.KeepLast, MaxAge: time.Duration(in.Days) * 24 * time.Hour}, in.DryRun)
+	ids, err := s.app.Store.Prune(r.Context(), storage.Policy{KeepLast: in.KeepLast, MaxAge: time.Duration(in.Days) * 24 * time.Hour, Only: in.IDs}, in.DryRun)
 	if err != nil {
 		return err
 	}
@@ -269,7 +274,7 @@ type snapshotRequest struct {
 	Exclude     []string `json:"exclude"`
 	For         string   `json:"for"`
 	Approve     []string `json:"approve"`
-	HashTargets bool     `json:"hash_targets"`
+	HashTargets *bool    `json:"hash_targets"`
 }
 
 func (q snapshotRequest) options() app.SnapshotOptions {
@@ -330,7 +335,7 @@ func (s *Server) createSnapshot(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	v, err := s.jobs.start("snapshot", q.Name, release, func(ctx context.Context, progress func(string, int)) (map[string]any, error) {
+	v, err := s.jobs.start(r, "snapshot", q.Name, release, func(ctx context.Context, progress func(string, int)) (map[string]any, error) {
 		m, err := s.app.CreateSnapshot(ctx, q.options(), func(p snapshot.Progress) { progress(string(p.Component), p.Done) })
 		return object{"id": m.ID, "name": m.Name, "status": m.Status}, err
 	})
@@ -386,8 +391,8 @@ func (s *Server) items(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) deleteSnapshot(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		Confirm string `json:"confirm"`
-		With    bool   `json:"with_assessments"`
+		Confirm string   `json:"confirm"`
+		With    []string `json:"with_assessments"` // IDs the user was shown
 	}
 	if err := read(w, r, &in); err != nil {
 		return err
@@ -399,7 +404,7 @@ func (s *Server) deleteSnapshot(w http.ResponseWriter, r *http.Request) error {
 	if err := confirmed(in.Confirm, m.ID); err != nil {
 		return err
 	}
-	gone, err := s.app.Store.DeleteSnapshot(r.Context(), m.ID, in.With)
+	gone, err := s.app.Store.DeleteSnapshot(r.Context(), m.ID, in.With...)
 	if err != nil {
 		return err
 	}
@@ -423,7 +428,7 @@ func (s *Server) compare(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	v, err := s.jobs.start("comparison", sanitize.Terminal(sanitize.Clip(in.Before+" → "+in.After, 200)), release, func(ctx context.Context, _ func(string, int)) (map[string]any, error) {
+	v, err := s.jobs.start(r, "comparison", sanitize.Terminal(sanitize.Clip(in.Before+" → "+in.After, 200)), release, func(ctx context.Context, _ func(string, int)) (map[string]any, error) {
 		a, err := s.app.Compare(ctx, in.Before, in.After, app.CompareOptions{Against: in.Against, AllowIncompatible: in.AllowIncompatible})
 		return object{"id": a.ID, "kind": a.Kind}, err
 	})

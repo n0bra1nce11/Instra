@@ -58,6 +58,7 @@ type client struct {
 	http        *httptest.Server
 	app         *app.App
 	cookie, key string
+	token       string
 	root, state string
 	log         *bytes.Buffer
 }
@@ -93,7 +94,8 @@ func newClient(t *testing.T, block chan struct{}) *client {
 	c.http.Listener = l
 	c.http.Start()
 	t.Cleanup(func() { c.http.Close(); c.srv.Close(); store.Close() })
-	r := c.do("POST", "/api/v1/session", map[string]string{"token": m.Issue()})
+	c.token = m.Issue()
+	r := c.do("POST", "/api/v1/session", map[string]string{"token": c.token})
 	if r.code != 200 {
 		t.Fatalf("sign-in: %d %s", r.code, r.body)
 	}
@@ -342,7 +344,7 @@ func TestNoSecretsInLogs(t *testing.T) {
 	c.get("overview")
 	c.do("GET", "/api/v1/assessments?q=SENSITIVEQUERY", nil)
 	_, cookie, _ := strings.Cut(c.cookie, "=")
-	for _, s := range []string{cookie, c.key, "SENSITIVEQUERY"} {
+	for _, s := range []string{c.token, cookie, c.key, "SENSITIVEQUERY"} {
 		if strings.Contains(c.log.String(), s) {
 			t.Errorf("log contains %q", s)
 		}
@@ -524,7 +526,7 @@ func TestSnapshotsAndComparison(t *testing.T) {
 	c.do("GET", "/api/v1/snapshots/none", nil).want(404, "not_found")
 	c.do("GET", "/api/v1/snapshots/a/items?component=x", nil).want(400, "invalid_request")
 	c.do("DELETE", "/api/v1/snapshots/a", map[string]any{"confirm": "snapshot-001"}).want(409, "referenced")
-	c.do("DELETE", "/api/v1/snapshots/a", map[string]any{"confirm": "snapshot-001", "with_assessments": true}).want(200, "")
+	c.do("DELETE", "/api/v1/snapshots/a", map[string]any{"confirm": "snapshot-001", "with_assessments": []string{"assessment-002"}}).want(200, "")
 	c.do("GET", "/api/v1/assessments/"+cmp, nil).want(404, "not_found")
 }
 
@@ -627,7 +629,10 @@ func TestSettingsCannotWeakenExclusions(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := c.inspect("x", "echo > "+c.root+"/.gnupg/key\n")
-	c.job("snapshots", map[string]any{"name": "s", "for": id, "roots": []string{c.root, c.root + "/.gnupg"}, "approve": []string{c.root + "/.gnupg"}, "hash_targets": true})
+	j := c.job("snapshots", map[string]any{"name": "s", "for": id, "roots": []string{c.root, c.root + "/.gnupg"}, "approve": []string{c.root + "/.gnupg"}, "hash_targets": true})
+	if j["state"] != "succeeded" {
+		t.Fatalf("%v", j)
+	}
 	raw, _ := json.Marshal(c.get("snapshots/s/items?component=filesystem&limit=500"))
 	if strings.Contains(string(raw), ".gnupg/key") {
 		t.Error("a protected path was recorded")

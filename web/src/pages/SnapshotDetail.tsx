@@ -126,7 +126,12 @@ const columns: Column<SnapshotItem>[] = [
     title: 'Item',
     className: 'min-w-64',
     sort: (i) => i.key,
-    render: (i) => <span className="mono">{i.key}</span>,
+    render: (i) => (
+      <>
+        <span className="mono">{i.key}</span>
+        {i.redacted && <div className="hint">Name redacted</div>}
+      </>
+    ),
   },
   { key: 'state', title: 'State', render: (i) => sentence(i.state) },
   {
@@ -180,9 +185,10 @@ function Items({ id, coverage }: { id: string; coverage: Coverage[] }) {
             caption="Recorded items"
             columns={columns}
             rows={list.rows}
-            id={(i) => i.key}
+            id={(i, n) => `${n} ${i.key}`}
+            partial={list.more !== undefined}
           />
-          <More more={list.more} loading={list.loading} />
+          <More more={list.more} />
         </>
       ) : (
         !list.error && (
@@ -204,7 +210,7 @@ function Remove({ id, name }: { id: string; name: string }) {
     try {
       await api(`snapshots/${id}`, {
         method: 'DELETE',
-        body: { confirm: id, with_assessments: used !== undefined },
+        body: { confirm: id, with_assessments: used ?? [] },
       })
       await go('/snapshots')
     } catch (e) {

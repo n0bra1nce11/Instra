@@ -91,8 +91,9 @@ export function AssessmentList({ kind, children }: { kind?: Kind; children?: Rea
             columns={assessmentColumns}
             rows={list.rows}
             id={(a) => a.id}
+            partial={list.more !== undefined}
           />
-          <More more={list.more} loading={list.loading} />
+          <More more={list.more} />
         </>
       ) : (
         !list.error && (q || chosen ? <EmptyState title="No assessment matches." /> : children)
