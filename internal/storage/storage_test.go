@@ -214,6 +214,7 @@ func TestHostileNamesAreData(t *testing.T) {
 }
 
 func TestListing(t *testing.T) {
+	t.Parallel()
 	s, _ := fresh(t)
 	for i := range 7 {
 		save(t, s, sample(fmt.Sprintf("a%d", i), 25))
@@ -257,6 +258,7 @@ func TestListing(t *testing.T) {
 }
 
 func TestSnapshots(t *testing.T) {
+	t.Parallel()
 	s, _ := fresh(t)
 	id := saveSnap(t, s, snap("before", "/a", "/b"))
 	if err := s.SaveSnapshot(ctx, snap("before")); !errors.Is(err, ErrExists) {
@@ -325,6 +327,7 @@ func TestDeleteReferencedSnapshotRefused(t *testing.T) {
 }
 
 func TestAbortLeavesNoRows(t *testing.T) {
+	t.Parallel()
 	s, _ := fresh(t)
 	c, cancel := context.WithCancel(ctx)
 	var many []string
@@ -362,6 +365,7 @@ func fill(t *testing.T, s *Store) (last string) {
 }
 
 func TestDatabaseLimitAndDeleteAtLimit(t *testing.T) {
+	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "s")
 	s := open(t, dir, Limits{MaxBytes: 6 << 20})
 	last := fill(t, s)
@@ -375,8 +379,13 @@ func TestDatabaseLimitAndDeleteAtLimit(t *testing.T) {
 }
 
 func TestJournalBounded(t *testing.T) {
+	t.Parallel()
 	s, dir := fresh(t)
-	for i := range 12 {
+	rounds := 12
+	if testing.Short() {
+		rounds = 4 // still twice the size asserted below
+	}
+	for i := range rounds {
 		a := save(t, s, sample(fmt.Sprint(i), 5000))
 		if err := s.DeleteAssessment(ctx, a.ID); err != nil {
 			t.Fatal(err)
@@ -391,6 +400,7 @@ func TestJournalBounded(t *testing.T) {
 }
 
 func TestBackupRestores(t *testing.T) {
+	t.Parallel()
 	s, dir := fresh(t)
 	a := save(t, s, sample("a", 10))
 	b := filepath.Join(dir, "copy.db")
@@ -428,6 +438,7 @@ func TestNewerSchemaRefused(t *testing.T) {
 }
 
 func TestMigrateRollsBackAndBacksUp(t *testing.T) {
+	t.Parallel()
 	s, dir := fresh(t)
 	a := save(t, s, sample("a", 2))
 	good := append([]string{}, migrations()...)
@@ -453,6 +464,7 @@ func TestMigrateRollsBackAndBacksUp(t *testing.T) {
 }
 
 func TestPrune(t *testing.T) {
+	t.Parallel()
 	s, _ := fresh(t)
 	for i := range 5 {
 		a := sample(fmt.Sprint(i), 1)
@@ -481,6 +493,7 @@ func TestPrune(t *testing.T) {
 // TestTwoProcessesReadAndWrite re-executes this test binary as the second
 // process.
 func TestTwoProcessesReadAndWrite(t *testing.T) {
+	t.Parallel()
 	const n = 25
 	if dir := os.Getenv("INSTRA_STORAGE_CHILD"); dir != "" {
 		s := open(t, dir, Limits{})

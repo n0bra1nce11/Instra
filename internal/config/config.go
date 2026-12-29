@@ -113,7 +113,7 @@ func Load(path string) (Config, error) {
 	switch {
 	case !st.Mode().IsRegular():
 		return c, fmt.Errorf("the configuration %s is not a regular file", path)
-	case st.Mode().Perm()&0o022 != 0:
+	case st.Mode().Perm()&0o002 != 0 || st.Mode().Perm()&0o020 != 0 && (owner == nil || owner.Gid != owner.Uid): // a user-private group is fine
 		return c, fmt.Errorf("other users can write to the configuration file %s; run: chmod go-w on it", path)
 	case owner != nil && owner.Uid != 0 && int(owner.Uid) != os.Geteuid():
 		return c, fmt.Errorf("the configuration file %s belongs to another user", path)

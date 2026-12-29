@@ -47,6 +47,10 @@ func TestUntrustedConfigFileRefused(t *testing.T) {
 	if _, err := load(t, "", 0o666); err == nil || !strings.Contains(err.Error(), "write") {
 		t.Errorf("a file that others can write must be refused: %v", err)
 	}
+	_, err := load(t, "", 0o664)
+	if private := os.Getgid() == os.Getuid(); private != (err == nil) {
+		t.Errorf("group write is fine only for a user-private group: %v", err)
+	}
 	if _, err := Load(t.TempDir()); err == nil {
 		t.Error("directory accepted")
 	}

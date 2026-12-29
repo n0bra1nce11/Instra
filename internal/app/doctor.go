@@ -66,13 +66,18 @@ func (a *App) Doctor(ctx context.Context) Diagnosis {
 	return d
 }
 
+// RecoveryHint explains how to recover from a damaged database.
+func RecoveryHint(dir string) string {
+	s := "To recover, stop Instra and move instra.db, instra.db-wal and instra.db-shm out of " + dir + ". "
+	if _, err := os.Stat(filepath.Join(dir, "backup.db")); err == nil {
+		return s + "Then rename backup.db to instra.db; it dates from the last upgrade."
+	}
+	return s + "Instra then starts with an empty database."
+}
+
 func (a *App) checkStore(ctx context.Context, d *Diagnosis) {
 	dir := a.Store.Dir()
-	backup := filepath.Join(dir, "backup.db")
-	hint := "To recover, stop Instra, move instra.db, instra.db-wal and instra.db-shm out of " + dir + ", and start again with an empty database."
-	if _, err := os.Stat(backup); err == nil {
-		hint = "To recover, stop Instra, move instra.db, instra.db-wal and instra.db-shm out of " + dir + ", and rename backup.db to instra.db. The backup dates from the last upgrade."
-	}
+	hint := RecoveryHint(dir)
 	if err := a.Store.Check(ctx); err != nil {
 		d.Add("database", "failed", "%v. %s", err, hint)
 		return
