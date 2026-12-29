@@ -19,6 +19,8 @@ import (
 type Engine struct {
 	Host    platform.Host
 	Version string
+	// KeepPartial makes Create return what it has when it is cancelled.
+	KeepPartial bool
 }
 
 // Create collects a snapshot in memory. A failing component is recorded as
@@ -46,24 +48,29 @@ func (e *Engine) Create(ctx context.Context, name string, s Scope, progress func
 		count := func(n int) { progress(Progress{c, n}) }
 		var items []Item
 		cov := Coverage{Component: c, Status: Complete}
-		var err error
-		switch c {
-		case Filesystem:
-			items, snap.Meta.Roots, cov, err = collectFiles(ctx, c, s, s.Roots, s.Targets, count)
-		case Config:
-			items, snap.Meta.ConfigRoots, cov, err = collectFiles(ctx, c, s, configRoots(id.Home), nil, count)
-		case Packages:
+		err := ctx.Err()
+		switch {
+		case err != nil:
+		case c == Filesystem:
+			items, snap.Meta.Roots, cov, err = collectFiles(ctx, c, s, s.Roots, s.Targets, count, e.KeepPartial)
+		case c == Config:
+			items, snap.Meta.ConfigRoots, cov, err = collectFiles(ctx, c, s, configRoots(id.Home), nil, count, e.KeepPartial)
+		case c == Packages:
 			items, err = e.packages(ctx, &cov)
-		case Services:
+		case c == Services:
 			items, err = e.services(ctx, &cov)
-		case Sockets:
+		case c == Sockets:
 			items, err = e.sockets(ctx, &cov)
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !e.KeepPartial {
 			return Snapshot{}, ctx.Err()
 		}
 		if err != nil {
-			items, cov = nil, Coverage{Component: c, Status: Unavailable, Reason: platform.Reason(err)}
+			reason := platform.Reason(err)
+			if ctx.Err() != nil {
+				reason = "cancelled"
+			}
+			items, cov = nil, Coverage{Component: c, Status: Unavailable, Reason: reason}
 		}
 		slices.SortStableFunc(items, func(a, b Item) int { return cmp.Compare(a.Key, b.Key) })
 		items = slices.CompactFunc(items, func(a, b Item) bool { return a.Key == b.Key })

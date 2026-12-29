@@ -54,7 +54,7 @@ type walker struct {
 	hashes map[int]string // digest, or "!" followed by the reason there is none
 }
 
-func collectFiles(ctx context.Context, c Component, s Scope, roots []Path, targets []Target, progress func(int)) ([]Item, []RootInfo, Coverage, error) {
+func collectFiles(ctx context.Context, c Component, s Scope, roots []Path, targets []Target, progress func(int), keep bool) ([]Item, []RootInfo, Coverage, error) {
 	w := &walker{ctx: ctx, scope: s, deadline: time.Now().Add(s.Limits.Duration), progress: progress, cov: Coverage{Component: c},
 		index: map[string]bool{}, hashLeft: s.Limits.TotalHashBytes, jobs: make(chan job, s.Limits.Workers), hashes: map[int]string{}}
 	for range s.Limits.Workers {
@@ -71,7 +71,10 @@ func collectFiles(ctx context.Context, c Component, s Scope, roots []Path, targe
 	close(w.jobs)
 	w.wg.Wait()
 	if err := ctx.Err(); err != nil {
-		return nil, nil, Coverage{}, err
+		if !keep {
+			return nil, nil, Coverage{}, err
+		}
+		w.limit("cancelled", true)
 	}
 	for i, h := range w.hashes {
 		if h[0] == '!' {

@@ -278,3 +278,12 @@ func AuthorizeTargets(raw []string, p TargetPolicy) []Target {
 	slices.SortFunc(out, func(a, b Target) int { return strings.Compare(string(a.Path), string(b.Path)) })
 	return out
 }
+
+// ApprovedLocations validates s.Roots as locations approved for targets.
+func (s Scope) ApprovedLocations(home string, aliases map[string]string) ([]Path, error) {
+	if len(s.Roots) == 0 {
+		return nil, nil
+	}
+	n, err := Scope{Roots: s.Roots}.Normalize(home, aliases)
+	return n.Roots, err
+}
