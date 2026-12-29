@@ -59,6 +59,7 @@ type System struct {
 	Kernel   string `json:"kernel"`
 	Hostname string `json:"hostname,omitempty"`
 	User     string `json:"user,omitempty"`
+	Home     string `json:"home,omitempty"`
 }
 
 // Artifact identifies the inspected file.

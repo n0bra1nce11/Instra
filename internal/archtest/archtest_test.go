@@ -28,6 +28,7 @@ var allowed = map[string][]string{
 	"internal/config":      {},
 	"internal/assessment":  {"internal/analyzer", "internal/evidence", "internal/packages", "internal/rules", "internal/snapshot"},
 	"internal/storage":     {"internal/assessment", "internal/diff", "internal/evidence", "internal/rules", "internal/sanitize", "internal/snapshot"},
+	"internal/report":      {"internal/assessment", "internal/correlation", "internal/diff", "internal/evidence", "internal/rules", "internal/sanitize", "internal/snapshot", "internal/version"},
 	"internal/rules":       {"internal/evidence", "internal/sanitize", "internal/pathinfo", "rules"},
 }
 
