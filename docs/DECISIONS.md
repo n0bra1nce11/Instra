@@ -26,3 +26,5 @@ what it costs if the choice is wrong.
 | 18 | Units other than service, socket, timer and path are `insufficient`, not collected | Mounts, scopes and slices change constantly during normal use | Enabling a mount or target cannot be confirmed |
 | 19 | Reports replace the user and host name where they stand alone, if they have at least three letters | Names also appear inside paths | A short name, or `root`, stays visible |
 | 20 | ESLint's cache packages are pinned below their newest release | The newest ones need Node 22, and the project supports Node 20 | Unpin when Node 20 support ends |
+| 21 | The disposable browser-test instance is started by `web/e2e/instance.ts`, not by `scripts/e2e-server.sh` | The tests need its one-time link and its fixture paths | No separate demo script |
+| 22 | Tasks 16 to 19 share one commit | The shell routes to every page, so no smaller part builds alone | A larger commit to review |
