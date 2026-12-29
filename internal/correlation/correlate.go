@@ -169,8 +169,18 @@ func checkable(p Prediction) bool {
 }
 
 func (e *engine) predict(p Prediction) {
+	if p.Category == "package.dependency" {
+		// Dependencies are normally installed already, so only one that was
+		// added is worth reporting.
+		for _, i := range e.byPackage[p.Value] {
+			if e.d.Changes[i].Evidence.Category == "package.added" && !e.used[i] {
+				e.report(p, Consistent, []int{i}, "", "A package that the artifact declares as a dependency was added.")
+			}
+		}
+		return
+	}
 	if !checkable(p) {
-		if p.Category != "package.dependency" && p.Category != "package.member" && p.Category != "package.script" && p.Category != "package.unsafe_entry" && p.Category != "file.executable" {
+		if p.Category != "package.member" && p.Category != "package.script" && p.Category != "package.unsafe_entry" && p.Category != "file.executable" {
 			e.res.Counts[Insufficient]++
 			e.unseen.add(p.Category+" "+p.Value, p.EvidenceID, "")
 		}
