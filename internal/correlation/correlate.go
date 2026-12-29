@@ -14,6 +14,8 @@ import (
 
 	"github.com/n0bra1nce11/instra/internal/diff"
 	"github.com/n0bra1nce11/instra/internal/evidence"
+	"github.com/n0bra1nce11/instra/internal/pathinfo"
+	"github.com/n0bra1nce11/instra/internal/platform"
 	"github.com/n0bra1nce11/instra/internal/sanitize"
 	"github.com/n0bra1nce11/instra/internal/snapshot"
 )
@@ -56,8 +58,10 @@ type Prediction struct {
 	Manager     string
 	Version     string
 	SHA256      string
-	Redacted    bool // the name was altered, so it cannot be matched
-	Bulk        bool // summarised instead of reported one by one
+	Size        string // declared size, if known
+	Invisible   bool   // changes state that snapshots do not record
+	Redacted    bool   // the name was altered, so it cannot be matched
+	Bulk        bool   // summarised instead of reported one by one
 }
 
 // Context supplies the scopes of both snapshots.
@@ -80,7 +84,8 @@ func FromEvidence(items []evidence.Evidence) []Prediction {
 		}
 		p := Prediction{EvidenceID: e.ID, Class: e.Class, Category: e.Category, Kind: e.Subject.Kind, Value: e.Subject.Value, Effect: e.Attr("effect"),
 			Certainty: e.Certainty, Confidence: e.Confidence, Conditional: e.Attr("conditional") == "true" || strings.Contains(e.Attr("context"), "function:"),
-			Recursive: e.Attr("recursive") == "true", Child: e.Attr("child"), Mode: e.Attr("mode"), Manager: e.Attr("manager"), Version: e.Attr("version")}
+			Recursive: e.Attr("recursive") == "true", Child: e.Attr("child"), Mode: e.Attr("mode"), Manager: e.Attr("manager"), Version: e.Attr("version"),
+			Invisible: e.Attr("capabilities")+e.Attr("acl")+e.Attr("file_attributes") != ""}
 		if p.Kind == "path" && p.Certainty != evidence.Unresolved {
 			if raw, err := sanitize.DecodePath(p.Value); err != nil || strings.Contains(p.Value, sanitize.Marker) {
 				p.Redacted = true
@@ -99,6 +104,7 @@ type engine struct {
 	cb, ca    *snapshot.Cover
 	byPath    map[string][]int
 	paths     []string // sorted keys of byPath
+	unhashed  []string // sorted keys of diff.Result.NotCompared
 	byPackage map[string][]int
 	byUnit    map[string][]int
 	used      map[int]bool
@@ -149,7 +155,7 @@ func Correlate(preds []Prediction, d diff.Result, c Context) Result {
 			e.byUnit[ch.Key] = append(e.byUnit[ch.Key], i)
 		}
 	}
-	e.paths = slices.Sorted(maps.Keys(e.byPath))
+	e.paths, e.unhashed = slices.Sorted(maps.Keys(e.byPath)), slices.Sorted(maps.Keys(d.NotCompared))
 	for _, p := range preds {
 		e.predict(p)
 	}
@@ -191,6 +197,8 @@ func (e *engine) predict(p Prediction) {
 		e.report(p, Insufficient, nil, "unresolved_target", "The target is only known at run time, so it cannot be compared.")
 	case p.Redacted:
 		e.report(p, Insufficient, nil, "redacted_name", "The target name was redacted, so it cannot be compared.")
+	case p.Invisible:
+		e.report(p, Insufficient, nil, "not_visible", "Snapshots do not record capabilities, access control lists or file attributes.")
 	case p.Kind == "path":
 		e.path(p)
 	case p.Kind == "unit":
@@ -206,162 +214,311 @@ func (e *engine) predict(p Prediction) {
 type verdict int
 
 const (
-	disagrees verdict = iota
-	agrees
-	unclear
+	neutral     verdict = iota // another property changed, which says nothing
+	agrees                     // the predicted kind of difference
+	unverified                 // agrees, but the declared content was not checked
+	unclear                    // too little detail to tell
+	contradicts                // the same property has another value, or the object is gone
 )
 
+// follow resolves symbolic links using only recorded items. It fails for loops
+// and for targets that were redacted.
+func follow(p string, links, aliases map[string]string, final bool) (string, bool) {
+	for range 40 {
+		next := ""
+		for i := 1; i <= len(p); i++ {
+			if i < len(p) && p[i] != '/' || i == len(p) && !final {
+				continue
+			}
+			target, ok := links[p[:i]]
+			if !ok {
+				continue
+			}
+			raw, err := sanitize.DecodePath(target)
+			if err != nil || target == "" || strings.Contains(target, sanitize.Marker) {
+				return "", false
+			}
+			if next = string(raw); !strings.HasPrefix(next, "/") {
+				next = path.Join(path.Dir(p[:i]), next)
+			}
+			next = snapshot.Canonical(path.Join(next, p[i:]), aliases)
+			break
+		}
+		if next == "" {
+			return p, true
+		}
+		p = next
+	}
+	return "", false
+}
+
+func writes(p Prediction) bool { return p.Effect == "create" || p.Effect == "modify" }
+
+func below(sorted []string, dir string) []string {
+	i, _ := slices.BinarySearch(sorted, dir+"/")
+	n := i
+	for n < len(sorted) && strings.HasPrefix(sorted[n], dir+"/") {
+		n++
+	}
+	return sorted[i:n]
+}
+
 func (e *engine) path(p Prediction) {
-	raw, home := p.Value, false
+	raw := p.Value
+	var notes []string
 	if raw == "~" || strings.HasPrefix(raw, "~/") {
-		raw, home = path.Join(string(e.ctx.After.Host.Home), raw[1:]), true
+		raw = path.Join(string(e.ctx.After.Host.Home), raw[1:])
+		notes = append(notes, "The path is in a home directory. If the installer ran through sudo, it may have used a different home.")
 	}
-	raw = snapshot.Canonical(raw, e.ctx.After.Aliases)
-	found := slices.Clone(e.byPath[raw])
-	at := raw
-	if p.Child != "" {
-		if c := e.byPath[path.Join(raw, p.Child)]; len(c) > 0 {
-			found, at = append(found, c...), path.Join(raw, p.Child)
+	aliases := e.ctx.After.Aliases
+	raw = snapshot.Canonical(raw, aliases)
+	// Removing or replacing an object acts on a link itself. Writing to it, or
+	// changing its mode or owner, acts on what the link points to.
+	final := p.Class != evidence.Declared && (writes(p) || p.Effect == "mode" || p.Effect == "owner")
+	places, at := []string{raw}, [2]string{}
+	for i, links := range e.d.Links {
+		q, ok := follow(raw, links, aliases, final)
+		if ok && p.Child != "" && e.d.Dirs[q] {
+			q, ok = follow(path.Join(q, p.Child), links, aliases, final)
+		}
+		if !ok {
+			e.report(p, Insufficient, nil, "symbolic_link", "The path leads through a symbolic link that could not be followed, so it cannot be compared.", notes...)
+			return
+		}
+		if at[i] = q; !slices.Contains(places, q) {
+			places = append(places, q)
 		}
 	}
-	if p.Recursive {
-		i, _ := slices.BinarySearch(e.paths, raw+"/")
-		for ; i < len(e.paths) && strings.HasPrefix(e.paths[i], raw+"/"); i++ {
-			found = append(found, e.byPath[e.paths[i]]...)
+	if p.Child != "" && !slices.Contains(places, path.Join(raw, p.Child)) {
+		places = append(places, path.Join(raw, p.Child))
+	}
+	if linked := at[1]; linked != raw && linked != path.Join(raw, p.Child) {
+		s, _ := sanitize.Path(linked)
+		notes = append(notes, "The path leads through a symbolic link to "+s+".")
+	}
+	groups := map[verdict][]int{}
+	reason := ""
+	judge := func(key string, inside bool) {
+		for _, i := range e.byPath[key] {
+			v, why := judgePath(p, e.d.Changes[i])
+			if inside && v == contradicts {
+				v = neutral // one file below a directory cannot contradict an operation on the tree
+			}
+			if v == contradicts && reason == "" {
+				reason = why
+			}
+			groups[v] = append(groups[v], i)
 		}
 	}
-	var good, vague []int
-	for _, i := range found {
-		switch judgePath(p, e.d.Changes[i]) {
-		case agrees:
-			good = append(good, i)
-		case unclear:
-			vague = append(vague, i)
+	for n, q := range places {
+		judge(q, false)
+		if p.Recursive && !slices.ContainsFunc(places[:n], func(x string) bool { return snapshot.Under(q, x) }) {
+			for _, k := range below(e.paths, q) {
+				if !slices.Contains(places, k) {
+					judge(k, true)
+				}
+			}
 		}
-	}
-	note := ""
-	if home {
-		note = "The path is in a home directory. If the installer ran through sudo, it may have used a different home."
 	}
 	switch {
-	case len(good) > 0:
-		e.report(p, Consistent, good, "", "A difference of the predicted kind was observed for this path.", note)
-	case len(vague) > 0:
-		e.report(p, Insufficient, vague, "unclear_change", "This path differs, but the snapshots do not hold enough detail to say whether it differs in the predicted way.", note)
-	case len(found) > 0:
-		text := "This path changed, but not in the predicted way."
-		if p.SHA256 != "" {
-			text = "This path changed, but its content is not the content declared by the package."
-		}
-		e.report(p, Conflicting, found, "", text, note)
+	case len(groups[agrees]) > 0:
+		e.report(p, Consistent, append(groups[agrees], groups[unverified]...), "", "A difference of the predicted kind was observed for this path.", notes...)
+	case len(groups[unverified]) > 0:
+		e.report(p, Consistent, groups[unverified], notChecked, "This declared file was added, but its content was not checked against the package.", append(notes, "Create the snapshots with --hash-targets to compare the content.")...)
+	case len(groups[unclear]) > 0:
+		e.report(p, Insufficient, groups[unclear], "unclear_change", "This path differs, but the snapshots do not hold enough detail to say whether it differs in the predicted way.", notes...)
+	case len(groups[contradicts]) > 0:
+		e.report(p, Conflicting, groups[contradicts], "", reason, notes...)
 	default:
-		for _, c := range []*snapshot.Cover{e.cb, e.ca} {
-			if ok, why := c.File(at); !ok {
-				e.report(p, IncompatibleScope, nil, why, "At least one snapshot could not see this path, so nothing can be concluded.", note)
+		if len(groups[neutral]) > 0 {
+			notes = append(notes, "Something else about this path did change.")
+		}
+		for i, c := range []*snapshot.Cover{e.cb, e.ca} {
+			if o, why, text := e.visible(p, c, at[i]); o != "" {
+				e.report(p, o, nil, why, text, notes...)
 				return
 			}
 		}
-		if e.d.NotCompared[at] && (p.Effect == "create" || p.Effect == "modify") {
-			e.report(p, Insufficient, nil, "content_not_compared", "The file exists in both snapshots, but its content was not compared.", note)
-			return
-		}
-		e.report(p, NotObserved, nil, "", "No difference was observed for this path. The operation may not have run, or the state may already have been in place.", note)
+		e.report(p, NotObserved, nil, "", "No difference of the predicted kind was observed for this path. The operation may not have run, or the state may already have been in place.", notes...)
 	}
 }
 
-func numericMode(s string) (uint64, bool) {
-	v, err := strconv.ParseUint(s, 8, 32)
-	return v, err == nil && s != ""
+const notChecked = "content_not_checked"
+
+// visible decides whether one snapshot can show that nothing happened at q. It
+// returns no outcome if it can.
+func (e *engine) visible(p Prediction, c *snapshot.Cover, q string) (Outcome, string, string) {
+	const unseen = "At least one snapshot could not see this path, so nothing can be concluded."
+	if slices.ContainsFunc(e.d.Replaced, func(r string) bool { return snapshot.Under(q, r) }) {
+		return IncompatibleScope, "filesystem_replaced", "A different filesystem was mounted here in the second snapshot, so nothing can be concluded."
+	}
+	if ok, why := c.File(q); !ok {
+		if inConfig, _, _ := c.ConfigFile(q); !inConfig {
+			return IncompatibleScope, why, unseen
+		}
+	}
+	const uncompared = "The content was not compared for at least one file, so a change to it would not be visible."
+	if writes(p) && e.d.NotCompared[q] {
+		return Insufficient, "content_not_compared", uncompared
+	}
+	if p.Recursive && e.d.Dirs[q] {
+		if !c.Subtree(q) {
+			return Insufficient, "partly_visible", "The operation covers a whole directory, but at least one snapshot could not see everything in it."
+		}
+		if writes(p) && len(below(e.unhashed, q)) > 0 {
+			return Insufficient, "content_not_compared", uncompared
+		}
+	}
+	return "", "", ""
 }
 
-func judgePath(p Prediction, c diff.Change) verdict {
+func judgePath(p Prediction, c diff.Change) (verdict, string) {
 	kind := strings.TrimPrefix(strings.TrimPrefix(c.Evidence.Category, "file."), "config.")
 	if c.Evidence.Class == evidence.Unknown {
-		if p.Effect == "create" || p.Effect == "modify" {
-			return unclear
+		if writes(p) {
+			return unclear, ""
 		}
-		return disagrees
+		return neutral, ""
 	}
-	is := func(b bool) verdict {
-		if b {
-			return agrees
-		}
-		return disagrees
+	before, after := map[string]string{}, map[string]string{}
+	if c.Before != nil {
+		before = c.Before.Attrs
 	}
-	after := map[string]string{}
 	if c.After != nil {
 		after = c.After.Attrs
 	}
+	const other = "This path changed, but not in the predicted way."
+	is := func(b bool) (verdict, string) {
+		if b {
+			return agrees, ""
+		}
+		return contradicts, other
+	}
+	appeared := kind == "added" || kind == "type"
+	if kind == "removed" {
+		if p.Effect == "remove" {
+			return agrees, ""
+		}
+		return contradicts, "This path was predicted or declared to be created or changed, but it is gone in the second snapshot."
+	}
 	switch p.Effect {
 	case "create", "modify":
-		if kind != "added" && kind != "content" {
-			return disagrees
-		}
-		if p.SHA256 != "" && after["type"] == "file" {
-			if after["sha256"] == "" {
-				return is(kind == "added")
+		const content = "This path changed, but its content is not the content declared by the package."
+		switch {
+		case kind != "content" && !appeared:
+			return neutral, ""
+		case p.SHA256 == "":
+			if kind == "type" {
+				return is((after["type"] == "directory") == (p.Category == "dir.create"))
 			}
-			return is(after["sha256"] == p.SHA256)
+			return agrees, ""
+		case after["type"] != "file" && appeared:
+			return contradicts, "This path is not a regular file, although the package declares one."
+		case after["sha256"] == p.SHA256:
+			return agrees, ""
+		case after["sha256"] != "" || p.Size != "" && after["size"] != "" && p.Size != after["size"]:
+			return contradicts, content
 		}
-		return agrees
+		return unverified, ""
 	case "link":
-		return is(kind == "link" || (kind == "added" || kind == "type") && after["type"] == "symlink")
-	case "remove":
-		return is(kind == "removed")
+		if kind == "link" {
+			return agrees, ""
+		}
+		if appeared {
+			return is(after["type"] == "symlink")
+		}
 	case "mode":
-		want, numeric := numericMode(p.Mode)
-		got, _ := numericMode(after["mode"])
-		switch kind {
-		case "mode":
-			return is(!numeric || want == got)
-		case "added":
-			if !numeric {
-				return unclear
-			}
-			return is(want == got)
+		if kind != "mode" && !appeared {
+			break
 		}
+		want, exact := pathinfo.ApplyMode(p.Mode, before["mode"])
+		if !exact {
+			return unclear, ""
+		}
+		got, ok := pathinfo.ParseMode(after["mode"])
+		if !ok || got != want && !pathinfo.NumericMode(p.Mode) {
+			return unclear, "" // a symbolic mode also depends on the umask and earlier steps
+		}
+		return is(got == want)
 	case "owner":
-		if kind == "added" {
-			return unclear
+		if kind == "owner" {
+			return agrees, ""
 		}
-		return is(kind == "owner")
+		if appeared {
+			return unclear, ""
+		}
 	}
-	return disagrees
+	return neutral, ""
+}
+
+// collected reports whether snapshots list units of this kind at all.
+func collected(unit string) bool {
+	return slices.Contains(platform.UnitTypes, strings.TrimPrefix(path.Ext(unit), "."))
 }
 
 func (e *engine) unit(p Prediction) {
-	manager := cmp.Or(p.Manager, "system")
-	key := manager + ":" + p.Value
-	found := e.byUnit[key]
-	var good []int
-	for _, i := range found {
-		c := e.d.Changes[i]
-		kind := strings.TrimPrefix(c.Evidence.Category, "service.")
-		before, after := map[string]string{}, map[string]string{}
-		if c.Before != nil {
-			before = c.Before.Attrs
-		}
-		if c.After != nil {
-			after = c.After.Attrs
-		}
-		ok := false
-		switch p.Effect {
-		case "create", "modify", "link":
-			ok = kind == "added"
-		case "enable", "schedule":
-			ok = kind != "removed" && strings.HasPrefix(after["enabled"], "enabled") && !strings.HasPrefix(before["enabled"], "enabled")
-		case "start":
-			ok = kind != "removed" && after["active"] == "active" && before["active"] != "active"
-		case "disable":
-			ok = kind == "removed" || before["enabled"] != after["enabled"] && !strings.HasPrefix(after["enabled"], "enabled") || before["active"] == "active" && after["active"] != "active"
-		case "remove":
-			ok = kind == "removed"
-		}
-		if ok {
+	if !collected(p.Value) {
+		e.report(p, Insufficient, nil, "not_visible", "Snapshots do not record units of this type.")
+		return
+	}
+	key := cmp.Or(p.Manager, "system") + ":" + p.Value
+	var good, bad, other []int
+	for _, i := range e.byUnit[key] {
+		switch judgeUnit(p.Effect, e.d.Changes[i]) {
+		case agrees:
 			good = append(good, i)
+		case contradicts:
+			bad = append(bad, i)
+		default:
+			other = append(other, i)
 		}
 	}
-	e.keyed(p, snapshot.Services, key, good, found, "service")
+	if name, _, _ := strings.Cut(p.Value, "."); len(good)+len(bad) == 0 && strings.Contains(name, "@") {
+		e.report(p, Insufficient, nil, "template_instance", "This unit is an instance of a template. Snapshots may only show the template, so nothing can be concluded.")
+		return
+	}
+	e.keyed(p, snapshot.Services, key, good, bad, len(other) > 0, "service")
+}
+
+func judgeUnit(effect string, c diff.Change) verdict {
+	kind := strings.TrimPrefix(c.Evidence.Category, "service.")
+	before, after := map[string]string{}, map[string]string{}
+	if c.Before != nil {
+		before = c.Before.Attrs
+	}
+	if c.After != nil {
+		after = c.After.Attrs
+	}
+	on := func(m map[string]string) bool { return strings.HasPrefix(m["enabled"], "enabled") }
+	masked := func(m map[string]string) bool { return strings.HasPrefix(m["enabled"], "masked") }
+	runs := func(m map[string]string) bool { return m["active"] == "active" }
+	gone := kind == "removed"
+	enabled, started := !gone && on(after) && !on(before), !gone && runs(after) && !runs(before)
+	disabled, stopped := on(before) && !on(after), runs(before) && !runs(after)
+	var yes, no bool
+	switch effect {
+	case "create", "modify", "link":
+		yes, no = kind == "added", gone
+	case "enable":
+		yes, no = enabled, gone || disabled
+	case "schedule":
+		yes, no = enabled || started, gone || disabled
+	case "start":
+		yes, no = started, gone || stopped
+	case "unmask":
+		yes, no = !gone && masked(before) && !masked(after), !masked(before) && masked(after)
+	case "disable":
+		yes, no = gone || disabled || stopped || masked(after) && !masked(before), enabled || started
+	case "remove":
+		yes = gone
+	}
+	switch {
+	case yes:
+		return agrees
+	case no:
+		return contradicts
+	}
+	return neutral
 }
 
 func (e *engine) pkg(p Prediction) {
@@ -373,13 +530,12 @@ func (e *engine) pkg(p Prediction) {
 	installed := func(i *snapshot.Item) bool {
 		return i != nil && i.State == snapshot.Present && strings.HasSuffix(i.Attrs["status"], " installed")
 	}
-	var good, found []int
+	var good, bad []int
 	for _, i := range e.byPackage[name] {
 		c := e.d.Changes[i]
 		if arch != "" && c.Key != name+":"+arch {
 			continue
 		}
-		found = append(found, i)
 		ok := false
 		if p.Effect == "remove" {
 			ok = installed(c.Before) && !installed(c.After)
@@ -388,17 +544,19 @@ func (e *engine) pkg(p Prediction) {
 		}
 		if ok {
 			good = append(good, i)
+		} else {
+			bad = append(bad, i)
 		}
 	}
-	e.keyed(p, snapshot.Packages, name+":"+arch, good, found, "package")
+	e.keyed(p, snapshot.Packages, name+":"+arch, good, bad, false, "package")
 }
 
-func (e *engine) keyed(p Prediction, comp snapshot.Component, key string, good, found []int, noun string) {
+func (e *engine) keyed(p Prediction, comp snapshot.Component, key string, good, bad []int, other bool, noun string) {
 	switch {
 	case len(good) > 0:
 		e.report(p, Consistent, good, "", "A difference of the predicted kind was observed for this "+noun+".")
-	case len(found) > 0:
-		e.report(p, Conflicting, found, "", "This "+noun+" changed, but not in the predicted way.")
+	case len(bad) > 0:
+		e.report(p, Conflicting, bad, "", "This "+noun+" changed, but not in the predicted way.")
 	default:
 		for _, c := range []*snapshot.Cover{e.cb, e.ca} {
 			if ok, why := c.Other(comp, key); !ok {
@@ -406,7 +564,11 @@ func (e *engine) keyed(p Prediction, comp snapshot.Component, key string, good, 
 				return
 			}
 		}
-		e.report(p, NotObserved, nil, "", "No difference was observed for this "+noun+". The operation may not have run, or the state may already have been in place.")
+		note := ""
+		if other {
+			note = "Something else about this " + noun + " did change."
+		}
+		e.report(p, NotObserved, nil, "", "No difference of the predicted kind was observed for this "+noun+". The operation may not have run, or the state may already have been in place.", note)
 	}
 }
 
@@ -431,6 +593,9 @@ func (e *engine) report(p Prediction, o Outcome, changes []int, reason, explanat
 				e.bulk[o] = s
 			}
 			s.conf = evidence.MinConfidence(s.conf, p.Confidence)
+			if reason == notChecked {
+				s.conf = evidence.MinConfidence(s.conf, evidence.Medium)
+			}
 			s.add(shown(p), "", reason)
 			return
 		}
@@ -449,7 +614,7 @@ func (e *engine) report(p Prediction, o Outcome, changes []int, reason, explanat
 		conf = evidence.MinConfidence(conf, evidence.Medium)
 		limits = append(limits, "The script runs this operation only under certain conditions.")
 	}
-	if e.d.Incomplete {
+	if e.d.Uneven || reason == notChecked {
 		conf = evidence.MinConfidence(conf, evidence.Medium)
 	}
 	limits = slices.DeleteFunc(limits, func(s string) bool { return s == "" })
@@ -475,7 +640,7 @@ func (e *engine) source() evidence.Source {
 }
 
 var bulkText = map[Outcome]string{
-	Consistent:        "%d files declared by the package were added or changed as declared.",
+	Consistent:        "%d files declared by the package were added or changed at the declared places.",
 	NotObserved:       "%d files declared by the package showed no difference. They may not have been installed, or may already have been in place.",
 	Insufficient:      "%d files declared by the package could not be judged with the recorded detail.",
 	IncompatibleScope: "%d files declared by the package were outside what the snapshots could see. Create snapshots with --for to include them.",
@@ -496,8 +661,12 @@ func (e *engine) summaries() {
 		if o == Insufficient || o == IncompatibleScope {
 			class, cert = evidence.Unknown, evidence.Unresolved
 		}
+		text := fmt.Sprintf(bulkText[o], s.n)
+		if n := s.reasons[notChecked]; n > 0 {
+			text += fmt.Sprintf(" The content of %d of them was not checked against the package. Create the snapshots with --hash-targets to compare it.", n)
+		}
 		e.res.Evidence = append(e.res.Evidence, evidence.Evidence{Class: class, Category: "correlation." + string(o), Source: e.source(), Subject: evidence.Subject{Kind: "file_group", Value: "package files"},
-			Certainty: cert, Confidence: s.conf, Availability: evidence.Available, Explanation: fmt.Sprintf(bulkText[o], s.n), Attributes: at})
+			Certainty: cert, Confidence: s.conf, Availability: evidence.Available, Explanation: text, Attributes: at})
 	}
 	if e.unseen.n > 0 {
 		e.res.Evidence = append(e.res.Evidence, evidence.Evidence{Class: evidence.Unknown, Category: "correlation." + string(Insufficient), Source: e.source(),

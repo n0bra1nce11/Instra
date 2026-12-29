@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -213,7 +214,11 @@ func (a *App) Compare(ctx context.Context, before, after string, o CompareOption
 	r.Comparison = &assessment.Compared{Before: assessment.InfoOf(x.Meta), After: assessment.InfoOf(y.Meta), Against: o.Against, Changes: map[string]int{}, NotCompared: d.NotComparedCount,
 		Incompatible: x.Meta.Host.HostID != y.Meta.Host.HostID || x.Meta.Host.UID != y.Meta.Host.UID}
 	for _, c := range d.Changes {
-		r.Comparison.Changes[c.Evidence.Category]++
+		if c.Evidence.Class == evidence.Observed {
+			r.Comparison.Changes[c.Evidence.Category]++
+		} else {
+			r.Comparison.Unknown++
+		}
 	}
 	r.Evidence = d.Evidence()
 	if o.Against != "" {
@@ -247,11 +252,11 @@ func declaredFiles(a assessment.Assessment) []correlation.Prediction {
 	}
 	var out []correlation.Prediction
 	for _, f := range a.Package.Files {
-		p := correlation.Prediction{Class: evidence.Declared, Category: "package.file", Kind: "path", Effect: "create", SHA256: f.SHA256, Certainty: evidence.Explicit, Confidence: evidence.High, Bulk: true}
+		p := correlation.Prediction{Class: evidence.Declared, Category: "package.file", Kind: "path", Effect: "create", SHA256: f.SHA256, Size: strconv.FormatInt(f.Size, 10), Certainty: evidence.Explicit, Confidence: evidence.High, Bulk: true}
 		switch f.Type {
 		case "file":
 		case "hardlink":
-			p.SHA256 = ""
+			p.SHA256, p.Size = "", ""
 		case "symlink":
 			p.Effect, p.SHA256 = "link", ""
 		default:

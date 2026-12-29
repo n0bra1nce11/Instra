@@ -35,6 +35,14 @@ func UnitName(p string) string {
 	return ""
 }
 
+// UnitManager tells whether a unit file belongs to user sessions or the system.
+func UnitManager(p string) string {
+	if strings.Contains(p, "/systemd/user/") {
+		return "user"
+	}
+	return "system"
+}
+
 // Categories lists what creating or changing an absolute path implies besides
 // the file operation itself.
 func Categories(p string) []string {

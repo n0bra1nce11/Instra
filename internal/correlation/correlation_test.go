@@ -105,13 +105,13 @@ func TestOperationSemantics(t *testing.T) {
 		at       attrs
 		want     map[string]Outcome
 	}{
-		{"file.write", attrs{"effect": "create"}, map[string]Outcome{"added": Consistent, "content": Consistent, "removed": Conflicting, "mode": Conflicting, "owner": Conflicting, "none": NotObserved}},
+		{"file.write", attrs{"effect": "create"}, map[string]Outcome{"added": Consistent, "content": Consistent, "removed": Conflicting, "mode": NotObserved, "owner": NotObserved, "none": NotObserved}},
 		{"file.write", attrs{"effect": "modify"}, map[string]Outcome{"added": Consistent, "content": Consistent, "removed": Conflicting, "none": NotObserved}},
-		{"file.remove", attrs{"effect": "remove"}, map[string]Outcome{"added": Conflicting, "content": Conflicting, "removed": Consistent, "none": NotObserved}},
-		{"perm.change", attrs{"effect": "mode", "mode": "755"}, map[string]Outcome{"mode": Consistent, "content": Conflicting, "removed": Conflicting, "added": Conflicting, "none": NotObserved}},
+		{"file.remove", attrs{"effect": "remove"}, map[string]Outcome{"added": NotObserved, "content": NotObserved, "removed": Consistent, "none": NotObserved}},
+		{"perm.change", attrs{"effect": "mode", "mode": "755"}, map[string]Outcome{"mode": Consistent, "content": NotObserved, "removed": Conflicting, "added": Conflicting, "none": NotObserved}},
 		{"perm.change", attrs{"effect": "mode", "mode": "700"}, map[string]Outcome{"mode": Conflicting}},
-		{"perm.change", attrs{"effect": "mode", "mode": "u+x"}, map[string]Outcome{"mode": Consistent, "added": Insufficient}},
-		{"owner.change", attrs{"effect": "owner", "owner": "root"}, map[string]Outcome{"owner": Consistent, "mode": Conflicting, "added": Insufficient}},
+		{"perm.change", attrs{"effect": "mode", "mode": "+x"}, map[string]Outcome{"mode": Consistent, "added": Insufficient}},
+		{"owner.change", attrs{"effect": "owner", "owner": "root"}, map[string]Outcome{"owner": Consistent, "mode": NotObserved, "added": Insufficient}},
 		{"file.write", attrs{"effect": "link"}, map[string]Outcome{"link": Consistent, "newlink": Consistent, "added": Conflicting, "removed": Conflicting}},
 	} {
 		for state, want := range tc.want {
@@ -135,7 +135,7 @@ func TestServicesAndPackages(t *testing.T) {
 	}{
 		{pred("service.register", "unit", "x.service", attrs{"effect": "enable", "manager": "system"}), it(snapshot.Services, "system:x.service", attrs{"enabled": "disabled"}), it(snapshot.Services, "system:x.service", attrs{"enabled": "enabled"}), Consistent},
 		{pred("service.register", "unit", "x.service", attrs{"effect": "enable"}), it(snapshot.Services, "system:x.service", attrs{"enabled": "enabled"}), it(snapshot.Services, "system:x.service", attrs{"enabled": "disabled"}), Conflicting},
-		{pred("service.register", "unit", "x.service", attrs{"effect": "enable"}), nil, it(snapshot.Services, "system:x.service", attrs{"enabled": "disabled"}), Conflicting},
+		{pred("service.register", "unit", "x.service", attrs{"effect": "enable"}), nil, it(snapshot.Services, "system:x.service", attrs{"enabled": "disabled"}), NotObserved},
 		{pred("service.register", "unit", "x.service", attrs{"effect": "enable"}), nil, it(snapshot.Services, "system:x.service", attrs{"enabled": "enabled"}), Consistent},
 		{pred("service.register", "unit", "x.service", attrs{"effect": "enable", "manager": "user"}), nil, it(snapshot.Services, "system:x.service", attrs{"enabled": "enabled"}), NotObserved},
 		{pred("service.register", "unit", "x.service", attrs{"effect": "create"}), nil, it(snapshot.Services, "system:x.service", nil), Consistent},

@@ -46,6 +46,9 @@ func (w *walker) emit(category, kind, value string, cert evidence.Certainty, sc 
 			delete(at, k)
 		}
 	}
+	if special := pathinfo.SpecialMode(at["mode"]); len(special) > 0 {
+		at["special"] = strings.Join(special, ", ")
+	}
 	if len(sc.tags) > 0 {
 		at["context"] = sanitize.Clip(strings.Join(sc.tags, ","), 256)
 		if slices.Contains(sc.tags, "conditional") {
@@ -180,9 +183,9 @@ func (w *walker) write(a word, sc scope, extra attrs) {
 			base += ".service"
 		}
 		if pathinfo.HasUnitSuffix(base) && t.cert != evidence.Unresolved {
-			w.emit("service.register", "unit", base, t.cert, sc, attrs{"effect": effect, "action": "write unit file"})
+			w.emit("service.register", "unit", base, t.cert, sc, attrs{"effect": effect, "action": "write unit file", "manager": pathinfo.UnitManager(raw)})
 			if strings.HasSuffix(base, ".timer") {
-				w.emit("schedule.register", "unit", base, t.cert, sc, attrs{"effect": effect})
+				w.emit("schedule.register", "unit", base, t.cert, sc, attrs{"effect": effect, "manager": pathinfo.UnitManager(raw)})
 			}
 		}
 	}

@@ -76,6 +76,7 @@ type Compared struct {
 	After        SnapshotInfo   `json:"after"`
 	Against      string         `json:"against,omitempty"`
 	Changes      map[string]int `json:"changes"`
+	Unknown      int            `json:"unknown"` // places where the snapshots could not be compared
 	Outcomes     map[string]int `json:"outcomes,omitempty"`
 	NotCompared  int            `json:"content_not_compared"`
 	Incompatible bool           `json:"incompatible_contexts,omitempty"`
@@ -155,7 +156,10 @@ func (a *Assessment) Summarize() {
 		for _, c := range a.Comparison.Changes {
 			total += c
 		}
-		s += fmt.Sprintf(" %d differences were recorded.", total)
+		s += fmt.Sprintf(" The snapshots show %d differences.", total)
+		if a.Comparison.Unknown > 0 {
+			s += fmt.Sprintf(" In %d further places they could not be compared.", a.Comparison.Unknown)
+		}
 	}
 	if a.Incomplete {
 		s += " Some evidence is incomplete, so parts of the result are unknown."

@@ -109,11 +109,8 @@ func Render(w io.Writer, f Format, a assessment.Assessment, o Options) error {
 // private returns a copy without host and user names, and with the home
 // directory shortened to "~" wherever it appears.
 func private(a assessment.Assessment) (assessment.Assessment, error) {
-	home := a.System.Home
+	home, names := a.System.Home, [][2]string{{a.System.User, "[user]"}, {a.System.Hostname, "[host]"}}
 	a.System.Hostname, a.System.User, a.System.Home = "", "", ""
-	if len(home) < 2 {
-		return a, nil
-	}
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return a, err
@@ -129,14 +126,24 @@ func private(a assessment.Assessment) (assessment.Assessment, error) {
 	walk = func(v any) any {
 		switch v := v.(type) {
 		case string:
-			return re.ReplaceAllString(v, "~$1")
+			if len(home) > 1 {
+				v = re.ReplaceAllString(v, "~$1")
+			}
+			for _, n := range names {
+				if len(n[0]) > 2 && n[0] != "root" {
+					v = replaceName(v, n[0], n[1])
+				}
+			}
+			return v
 		case []any:
 			for i := range v {
 				v[i] = walk(v[i])
 			}
 		case map[string]any:
 			for k := range v {
-				v[k] = walk(v[k])
+				if !fixed[k] {
+					v[k] = walk(v[k])
+				}
 			}
 		}
 		return v
@@ -146,6 +153,32 @@ func private(a assessment.Assessment) (assessment.Assessment, error) {
 	}
 	var out assessment.Assessment
 	return out, json.Unmarshal(raw, &out)
+}
+
+// fixed lists fields with a fixed vocabulary, which can never hold a name.
+var fixed = map[string]bool{"id": true, "class": true, "category": true, "kind": true, "status": true, "level": true, "certainty": true, "confidence": true,
+	"availability": true, "component": true, "module": true, "rule_id": true, "state": true, "related": true, "evidence_ids": true}
+
+// replaceName replaces a name where it stands alone, not inside a longer word.
+func replaceName(s, name, with string) string {
+	word := func(c byte) bool {
+		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	var b strings.Builder
+	for {
+		i := strings.Index(s, name)
+		if i < 0 {
+			return b.String() + s
+		}
+		end := i + len(name)
+		if i > 0 && word(s[i-1]) || end < len(s) && word(s[end]) {
+			b.WriteString(s[:i+1])
+			s = s[i+1:]
+			continue
+		}
+		b.WriteString(s[:i] + with)
+		s = s[end:]
+	}
 }
 
 // row is a label with a value.
@@ -217,7 +250,11 @@ func build(d Document) view {
 		add(&v.Identity, "Artifact size", strconv.FormatInt(a.Artifact.Size, 10)+" bytes")
 		add(&v.Identity, "SHA-256", a.Artifact.SHA256)
 	}
-	add(&v.Identity, "Evidence complete", yes(!a.Incomplete))
+	complete := yes(!a.Incomplete)
+	if n := a.CountByClass()[evidence.Unknown]; n > 0 && !a.Incomplete {
+		complete = fmt.Sprintf("yes, except for %d items marked UNKNOWN", n)
+	}
+	add(&v.Identity, "Evidence complete", complete)
 	v.comparison(a)
 	v.pkg(a)
 	if s := a.Script; s != nil {
@@ -290,6 +327,13 @@ func (v *view) comparison(a assessment.Assessment) {
 					roots = append(roots, r.Path.String())
 				}
 				detail = append(detail, "roots: "+strings.Join(roots, ", "))
+				if len(s.Exclude) > 0 {
+					var left []string
+					for _, x := range s.Exclude {
+						left = append(left, x.String())
+					}
+					detail = append(detail, "excluded by choice: "+strings.Join(left, ", "))
+				}
 				for _, k := range slices.Sorted(maps.Keys(s.Targets)) {
 					detail = append(detail, fmt.Sprintf("artifact paths %s: %d", strings.ReplaceAll(string(k), "_", " "), s.Targets[k]))
 				}
@@ -304,7 +348,7 @@ func (v *view) comparison(a assessment.Assessment) {
 			}
 		}
 	}
-	changes := table{Title: "Differences between the snapshots", Head: []string{"Category", "Count"}, Note: fmt.Sprintf("The content of %d files could not be compared.", c.NotCompared)}
+	changes := table{Title: "Differences between the snapshots", Head: []string{"Category", "Count"}, Note: fmt.Sprintf("In %d further places the snapshots could not be compared. The content of %d files could not be compared.", c.Unknown, c.NotCompared)}
 	for _, k := range slices.Sorted(maps.Keys(c.Changes)) {
 		changes.Rows = append(changes.Rows, []string{k, strconv.Itoa(c.Changes[k])})
 	}
@@ -372,6 +416,13 @@ func describe(e evidence.Evidence) item {
 		text = append(text, "Availability: "+string(e.Availability)+".")
 	}
 	text = append(text, e.Limitations...)
+	if n := len(e.Related); n > 0 {
+		rel := "Related evidence: " + strings.Join(e.Related[:min(n, 10)], ", ")
+		if n > 10 {
+			rel += fmt.Sprintf(" and %d more", n-10)
+		}
+		text = append(text, rel+".")
+	}
 	return item{e.ID, string(e.Class), e.Category, clean(e.Subject.Value), clean(src), clean(strings.Join(text, " ")), clean(e.Excerpt)}
 }
 

@@ -649,6 +649,9 @@ func (w *walker) download(a word, sc scope, tool string, extra attrs) {
 	for k, v := range extra {
 		at[k] = v
 	}
+	if a.resolved() && (tool == "curl" || tool == "wget") && a.text != "" && !strings.Contains(a.text, "://") {
+		at["transport"] = "assumed_http" // both tools use unencrypted HTTP if no scheme is given
+	}
 	w.emit("net.download", "url", clean(a.text), a.cert, sc, at)
 }
 
@@ -802,7 +805,7 @@ func (w *walker) unitOp(a word, sc scope, at attrs) {
 	}
 	w.emit("service.register", "unit", clean(name), a.cert, sc, at)
 	if strings.HasSuffix(name, ".timer") && (at["effect"] == "enable" || at["effect"] == "start") {
-		w.emit("schedule.register", "unit", clean(name), a.cert, sc, attrs{"effect": "schedule"})
+		w.emit("schedule.register", "unit", clean(name), a.cert, sc, attrs{"effect": "schedule", "manager": at["manager"]})
 	}
 }
 
@@ -811,7 +814,7 @@ func systemctl(w *walker, _ string, args []word, sc scope) {
 	if len(pos) == 0 {
 		return
 	}
-	effect := map[string]string{"enable": "enable", "reenable": "enable", "preset": "enable", "link": "enable", "unmask": "enable",
+	effect := map[string]string{"enable": "enable", "reenable": "enable", "preset": "enable", "link": "link", "unmask": "unmask",
 		"disable": "disable", "mask": "disable", "stop": "disable", "start": "start", "restart": "start", "try-restart": "start",
 		"reload-or-restart": "start", "reload": "start", "set-default": "enable", "isolate": "start", "edit": "modify"}[pos[0].text]
 	if effect == "" {

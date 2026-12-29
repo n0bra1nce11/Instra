@@ -242,7 +242,7 @@ func (l *loader) mapping(n *yaml.Node, rule string, known ...string) map[string]
 
 var (
 	ruleID     = regexp.MustCompile(`^[A-Z][A-Z0-9]*(-[A-Z0-9]+)+$`)
-	safetyTalk = regexp.MustCompile(`(?i)\b(is|are) (safe|certified|harmless|free (from|of) (vulnerabilities|malware))\b`)
+	safetyTalk = regexp.MustCompile(`(?i)\b(is|are|completely|totally|perfectly|entirely|100%|guaranteed|proven) (safe|certified|harmless|secure|free (from|of) (vulnerabilities|malware))\b|\bsafe (software|programs?|packages?|scripts?|installers?|to (use|install|run))\b`)
 )
 
 func (l *loader) rule(n *yaml.Node) Rule {
@@ -315,6 +315,22 @@ func provenOnly(c *Condition) bool {
 
 var fields = []string{"class", "category", "certainty", "confidence", "availability", "subject.kind", "subject.value", "module", "source.file"}
 
+func texts[T ~string](list ...T) []string {
+	out := make([]string, len(list))
+	for i, v := range list {
+		out[i] = string(v)
+	}
+	return out
+}
+
+// vocabulary lists the only values that some fields can have.
+var vocabulary = map[string][]string{
+	"class":        texts(evidence.Classes...),
+	"certainty":    texts(evidence.Explicit, evidence.Inferred, evidence.Unresolved),
+	"confidence":   texts(evidence.Confidences...),
+	"availability": texts(evidence.Availabilities...),
+}
+
 func validField(f string) bool {
 	if slices.Contains(fields, f) {
 		return true
@@ -376,7 +392,7 @@ func (l *loader) condition(n *yaml.Node, rule string, depth int, count *int) *Co
 	}
 	text := func(k string) *string {
 		if v := m[k]; v != nil {
-			if v.Kind != yaml.ScalarNode || len(v.Value) > maxText {
+			if v.Kind != yaml.ScalarNode || v.Tag == "!!null" || len(v.Value) > maxText {
 				l.fail(v.Line, rule, "%s must be a short text", k)
 			}
 			return &v.Value
@@ -401,14 +417,14 @@ func (l *loader) condition(n *yaml.Node, rule string, depth int, count *int) *Co
 			l.fail(m["glob"].Line, rule, "invalid glob: %v", err)
 		}
 	}
-	if c.Field == "class" {
-		vals := c.In
+	if known := vocabulary[c.Field]; known != nil {
+		vals := slices.Clone(c.In)
 		if c.Equals != nil {
 			vals = append(vals, *c.Equals)
 		}
 		for _, v := range vals {
-			if !slices.Contains(evidence.Classes, evidence.Class(v)) {
-				l.fail(n.Line, rule, "unknown evidence class %q", v)
+			if !slices.Contains(known, v) {
+				l.fail(n.Line, rule, "%s is never %q; choose from %s", c.Field, v, strings.Join(known, ", "))
 			}
 		}
 	}
