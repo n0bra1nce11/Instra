@@ -18,13 +18,14 @@ var allowed = map[string][]string{
 	"internal/evidence":    {},
 	"internal/sanitize":    {},
 	"internal/version":     {},
+	"internal/pathinfo":    {},
 	"internal/platform":    {"internal/sanitize"},
-	"internal/analyzer":    {"internal/evidence", "internal/sanitize"},
-	"internal/packages":    {"internal/evidence", "internal/sanitize", "internal/analyzer"},
+	"internal/analyzer":    {"internal/evidence", "internal/sanitize", "internal/pathinfo"},
+	"internal/packages":    {"internal/evidence", "internal/sanitize", "internal/pathinfo", "internal/analyzer"},
 	"internal/snapshot":    {"internal/sanitize", "internal/platform"},
-	"internal/diff":        {"internal/evidence", "internal/sanitize", "internal/snapshot"},
-	"internal/correlation": {"internal/evidence", "internal/sanitize", "internal/snapshot", "internal/diff"},
-	"internal/rules":       {"internal/evidence", "internal/sanitize", "rules"},
+	"internal/diff":        {"internal/evidence", "internal/sanitize", "internal/pathinfo", "internal/snapshot"},
+	"internal/correlation": {"internal/evidence", "internal/sanitize", "internal/pathinfo", "internal/snapshot", "internal/diff"},
+	"internal/rules":       {"internal/evidence", "internal/sanitize", "internal/pathinfo", "rules"},
 }
 
 func TestImportBoundaries(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/n0bra1nce11/instra/internal/evidence"
+	"github.com/n0bra1nce11/instra/internal/pathinfo"
 	"github.com/n0bra1nce11/instra/internal/sanitize"
 )
 
@@ -163,11 +164,11 @@ func (w *walker) write(a word, sc scope, extra attrs) {
 		return
 	}
 	w.emit("file.write", t.kind, t.value, t.cert, sc, extra)
-	raw, effect := t.raw, extra["effect"]
-	if isStartupFile(raw) {
+	raw, effect := strings.Trim(t.raw, `"'`), extra["effect"]
+	if pathinfo.IsStartupFile(raw) {
 		w.emit("shell.startup", t.kind, t.value, t.cert, sc, attrs{"effect": effect})
 	}
-	if isRepoFile(raw) {
+	if pathinfo.IsRepoFile(raw) {
 		w.emit("repo.change", t.kind, t.value, t.cert, sc, attrs{"effect": effect})
 	}
 	if strings.HasPrefix(raw, "/etc/cron") || strings.HasPrefix(raw, "/var/spool/cron") {
@@ -178,7 +179,7 @@ func (w *walker) write(a word, sc scope, extra attrs) {
 		if strings.HasPrefix(raw, "/etc/init.d/") {
 			base += ".service"
 		}
-		if hasUnitSuffix(base) && t.cert != evidence.Unresolved {
+		if pathinfo.HasUnitSuffix(base) && t.cert != evidence.Unresolved {
 			w.emit("service.register", "unit", base, t.cert, sc, attrs{"effect": effect, "action": "write unit file"})
 			if strings.HasSuffix(base, ".timer") {
 				w.emit("schedule.register", "unit", base, t.cert, sc, attrs{"effect": effect})
@@ -193,28 +194,6 @@ func (t target) resolvedIgnored() bool {
 		return true
 	}
 	return strings.HasPrefix(t.raw, "/dev/fd/")
-}
-
-var startupNames = set(".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".kshrc", ".cshrc", ".xprofile", ".xsessionrc", "config.fish")
-
-func isStartupFile(p string) bool {
-	if startupNames[path.Base(strings.Trim(p, `"'`))] {
-		return true
-	}
-	return p == "/etc/profile" || p == "/etc/bash.bashrc" || p == "/etc/environment" ||
-		strings.HasPrefix(p, "/etc/profile.d/") || strings.HasPrefix(p, "/etc/zsh/") || strings.Contains(p, "/.config/fish/conf.d/")
-}
-
-func isRepoFile(p string) bool {
-	return strings.HasPrefix(p, "/etc/apt/") || strings.HasPrefix(p, "/usr/share/keyrings/") || strings.HasPrefix(p, "/etc/yum.repos.d/")
-}
-
-func hasUnitSuffix(s string) bool {
-	switch path.Ext(s) {
-	case ".service", ".timer", ".socket", ".path", ".target", ".mount", ".slice":
-		return true
-	}
-	return false
 }
 
 func (w *walker) redirect(r *syntax.Redirect, sc scope) {
@@ -342,36 +321,6 @@ func (w *walker) runSource(label, src string, line int, sc scope) {
 	sc.strings++
 	sc.piped, sc.hdoc = false, nil
 	w.runUnit(u, sc, w.dir)
-}
-
-// PathCategories returns the categories, besides file.write, that writing to an
-// absolute path implies. Package inspection and comparison share it so that the
-// same path is always described the same way.
-func PathCategories(p string) []string {
-	var out []string
-	if isStartupFile(p) {
-		out = append(out, "shell.startup")
-	}
-	if isRepoFile(p) {
-		out = append(out, "repo.change")
-	}
-	if strings.HasPrefix(p, "/etc/cron") || strings.HasPrefix(p, "/var/spool/cron") || strings.HasSuffix(p, ".timer") && strings.Contains(p, "/systemd/") {
-		out = append(out, "schedule.register")
-	}
-	if UnitName(p) != "" {
-		out = append(out, "service.register")
-	}
-	return out
-}
-
-// UnitName returns the systemd unit a path defines, or "".
-func UnitName(p string) string {
-	base := path.Base(p)
-	dir := path.Base(path.Dir(p))
-	if strings.Contains(p, "/systemd/") && (dir == "system" || dir == "user") && hasUnitSuffix(base) {
-		return base
-	}
-	return ""
 }
 
 // Describe returns the standard explanation and relevance for a category.
