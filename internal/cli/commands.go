@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -94,7 +95,11 @@ func (c *command) snapshotFlags(cmd *cobra.Command, o *app.SnapshotOptions, arti
 	f.StringArrayVar(&o.Roots, "root", nil, "directory to record instead of the default ones; repeatable")
 	f.StringArrayVar(&o.Exclude, "exclude", nil, "directory to leave out; repeatable")
 	f.StringArrayVar(&o.Approve, "approve-target", nil, "additional location in which paths named by the artifact may be recorded; repeatable")
-	f.BoolVar(&o.HashTargets, "hash-targets", false, "also compute checksums of files named by the artifact")
+	f.BoolFunc("hash-targets", "also compute checksums of files named by the artifact; \"=false\" overrides the configuration", func(v string) error {
+		b, err := strconv.ParseBool(v)
+		o.HashTargets = &b
+		return err
+	})
 }
 
 // target resolves --for, which accepts an assessment ID or a file.
@@ -262,8 +267,11 @@ func (c *command) snapshotDelete() *cobra.Command {
 		if err := c.confirm(yes, "Delete snapshot "+m.Name+" ("+m.ID+")?"); err != nil {
 			return err
 		}
-		gone, err := a.Store.DeleteSnapshot(cmd.Context(), m.ID, with)
+		gone, err := a.Store.DeleteSnapshot(cmd.Context(), m.ID)
 		var ref *storage.ReferencedError
+		if errors.As(err, &ref) && with {
+			gone, err = a.Store.DeleteSnapshot(cmd.Context(), m.ID, ref.Assessments...)
+		}
 		if errors.As(err, &ref) {
 			return fmt.Errorf("%w; add --with-assessments to delete these too", err)
 		}
@@ -358,6 +366,7 @@ func (c *command) pruneCmd() *cobra.Command {
 			if err := c.confirm(yes, fmt.Sprintf("Delete %d assessments (%s to %s)?", len(ids), ids[0], ids[len(ids)-1])); err != nil {
 				return err
 			}
+			p.Only = ids
 			if ids, err = a.Store.Prune(cmd.Context(), p, false); err != nil {
 				return err
 			}

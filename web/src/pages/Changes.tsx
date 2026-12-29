@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useJob, useResource } from '../api/hooks'
-import type { AssessmentSummary, SnapshotSummary } from '../api/types'
+import type { SnapshotSummary } from '../api/types'
+import { ArtifactSelect, ListLimit } from '../components/ArtifactSelect'
 import { AssessmentList } from '../components/AssessmentList'
 import { EmptyState, ErrorState, LoadingState, Page, Section, Select } from '../components/ui'
 import { Progress } from '../components/Upload'
@@ -24,14 +25,15 @@ export function Changes() {
 }
 
 function Compare() {
-  const snaps = useResource<{ snapshots: SnapshotSummary[] | null }>('snapshots?limit=200')
-  const arts = useResource<{ assessments: AssessmentSummary[] | null }>('assessments?limit=200')
+  const snaps = useResource<{ snapshots: SnapshotSummary[] | null; next: number }>(
+    'snapshots?limit=200',
+  )
   const list = snaps.data?.snapshots ?? []
   const [picked, setPicked] = useState<{ before?: string; after?: string }>({})
   const [against, setAgainst] = useState('')
   const [other, setOther] = useState(false)
   const go = useNavigate()
-  const work = useJob((j) => void go(`/assessments/${j.result?.['id']}`))
+  const work = useJob('comparison', (j) => void go(`/assessments/${j.result?.['id']}`))
   if (snaps.loading) return <LoadingState what="Loading snapshots" />
   if (snaps.error) return <ErrorState error={snaps.error} retry={snaps.reload} />
   if (list.length < 2)
@@ -42,8 +44,11 @@ function Compare() {
     )
   const before = picked.before ?? list[1]?.id ?? '' // the list starts with the newest
   const after = picked.after ?? list[0]?.id ?? ''
+  const pick = (p: typeof picked) => {
+    setPicked({ ...picked, ...p })
+    setOther(false) // the user allowed it for the earlier pair only
+  }
   const options = list.map((s): [string, string] => [s.id, `${s.name}, ${when(s.created_at)}`])
-  const artifacts = (arts.data?.assessments ?? []).filter((a) => a.kind !== 'comparison')
   return (
     <Section title="Compare snapshots">
       <form
@@ -57,26 +62,18 @@ function Compare() {
           <Select
             label="Before"
             value={before}
-            onChange={(v) => setPicked({ ...picked, before: v })}
+            onChange={(v) => pick({ before: v })}
             options={options}
           />
           <Select
             label="After"
             value={after}
-            onChange={(v) => setPicked({ ...picked, after: v })}
+            onChange={(v) => pick({ after: v })}
             options={options}
           />
-          <Select
-            label="Relate to an artifact"
-            value={against}
-            onChange={setAgainst}
-            options={[
-              ['', 'No artifact'],
-              ...artifacts.map((a): [string, string] => [a.id, `${a.title} (${a.id})`]),
-            ]}
-          />
+          <ArtifactSelect label="Relate to an artifact" value={against} onChange={setAgainst} />
         </div>
-        {work.error?.code === 'incompatible_snapshots' && (
+        {(other || work.error?.code === 'incompatible_snapshots') && (
           <label className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
@@ -94,6 +91,7 @@ function Compare() {
         >
           Compare
         </button>
+        {!!snaps.data?.next && <ListLimit what="snapshots" />}
         {before === after && <p className="hint">Choose two different snapshots.</p>}
       </form>
       <Progress control={work} what="Comparing" />

@@ -3,7 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useJob, usePages, useResource } from '../api/hooks'
 import { api, type ApiError } from '../api/client'
 import { toError } from '../api/hooks'
-import type { AssessmentSummary, ScopeReply, Settings, SnapshotSummary } from '../api/types'
+import type { ScopeReply, Settings, SnapshotSummary } from '../api/types'
+import { ArtifactSelect } from '../components/ArtifactSelect'
 import { DataTable, type Column } from '../components/DataTable'
 import { Progress } from '../components/Upload'
 import {
@@ -16,7 +17,6 @@ import {
   Notice,
   Page,
   Section,
-  Select,
 } from '../components/ui'
 import { count, plural, sentence, when } from '../format'
 
@@ -81,7 +81,7 @@ export function Snapshots() {
               rows={list.rows}
               id={(s) => s.id}
             />
-            <More more={list.more} loading={list.loading} />
+            <More more={list.more} />
           </>
         ) : (
           !list.error && <EmptyState title="No snapshots yet." />
@@ -112,11 +112,8 @@ function Create() {
   const [preview, setPreview] = useState<{ body: string; reply: ScopeReply }>()
   const [error, setError] = useState<ApiError>()
   const [checking, setChecking] = useState(false)
-  const artifacts = useResource<{ assessments: AssessmentSummary[] | null }>(
-    'assessments?limit=200',
-  )
   const go = useNavigate()
-  const work = useJob((j) => void go(`/snapshots/${j.result?.['id']}`))
+  const work = useJob('snapshot', (j) => void go(`/snapshots/${j.result?.['id']}`))
   const scope = {
     components,
     roots: lines(roots),
@@ -140,9 +137,6 @@ function Create() {
       setChecking(false)
     }
   }
-  const choices = (artifacts.data?.assessments ?? []).filter((a) => a.kind !== 'comparison')
-  if (target && !choices.some((a) => a.id === target))
-    choices.unshift({ id: target, title: target } as AssessmentSummary)
   return (
     <Section title="Create a snapshot">
       <form
@@ -169,17 +163,10 @@ function Create() {
               onChange={(e) => setName(e.target.value)}
             />
           </div>
-          <Select
+          <ArtifactSelect
             label="Include paths from an inspected artifact"
             value={target}
             onChange={setTarget}
-            options={[
-              ['', 'No artifact'],
-              ...choices.map((a): [string, string] => [
-                a.id,
-                a.title === a.id ? a.id : `${a.title} (${a.id})`,
-              ]),
-            ]}
           />
         </div>
         <fieldset>
@@ -265,7 +252,7 @@ function Create() {
       {settings.error && <ErrorState error={settings.error} retry={settings.reload} />}
       {error && <ErrorState error={error} />}
       {shown && <ScopeView reply={shown} />}
-      <Progress control={work} what={`Creating ${name}`} />
+      <Progress control={work} what={`Creating snapshot ${work.job?.label ?? name}`} />
       {work.error && <ErrorState error={work.error} />}
     </Section>
   )
@@ -295,6 +282,13 @@ export function ScopeView({ reply }: { reply: ScopeReply }) {
               ) : undefined,
             ],
             [
+              'Checksums of artifact files',
+              scope.targets_for &&
+                (scope.hash_targets
+                  ? 'Read and recorded'
+                  : 'Not read, unless the file is in a listed directory'),
+            ],
+            [
               'Artifact paths',
               scope.targets_for &&
                 `${plural(n['accepted'] ?? 0, 'path')} included, ${count(n['not_authorized'] ?? 0)} not authorised, ${count((n['protected'] ?? 0) + (n['rejected'] ?? 0))} never read`,
@@ -302,6 +296,12 @@ export function ScopeView({ reply }: { reply: ScopeReply }) {
           ]}
         />
       </div>
+      {!!scope.targets_omitted && (
+        <Notice title={`${plural(scope.targets_omitted, 'artifact path')} left out`}>
+          The artifact names more paths than one snapshot can include. What happens to these stays
+          unknown.
+        </Notice>
+      )}
       {refused.length > 0 && (
         <Notice title={`${plural(n['not_authorized'] ?? 0, 'artifact path')} will not be read`}>
           <p>
@@ -316,6 +316,9 @@ export function ScopeView({ reply }: { reply: ScopeReply }) {
             {refused.map((t) => (
               <li key={t.path}>{t.path}</li>
             ))}
+            {(n['not_authorized'] ?? 0) > refused.length && (
+              <li>and {count((n['not_authorized'] ?? 0) - refused.length)} more</li>
+            )}
           </ul>
         </Notice>
       )}

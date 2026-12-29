@@ -29,7 +29,7 @@ type SnapshotOptions struct {
 	For         string                 // ID of an assessment whose paths to include
 	ForArtifact *assessment.Assessment // an unsaved assessment, instead of For
 	Approve     []string               // locations approved for artifact paths
-	HashTargets bool
+	HashTargets *bool                  // nil means the configured default
 	KeepPartial bool
 }
 
@@ -58,8 +58,11 @@ func (a *App) Scope(ctx context.Context, o SnapshotOptions) (snapshot.Scope, err
 	if err != nil {
 		return snapshot.Scope{}, err
 	}
-	s := snapshot.Scope{Roots: paths(orDefault(o.Roots, c.Roots)), Exclude: paths(c.Exclude, o.Exclude), HashTargets: o.HashTargets || c.HashTargets,
+	s := snapshot.Scope{Roots: paths(orDefault(o.Roots, c.Roots)), Exclude: paths(c.Exclude, o.Exclude), HashTargets: c.HashTargets,
 		Limits: snapshot.Limits{Entries: c.MaxEntries, Depth: c.MaxDepth, FileHashBytes: c.MaxFileHashMiB << 20, TotalHashBytes: c.MaxTotalHashMiB << 20, Duration: config.Seconds(c.MaxSeconds)}}
+	if o.HashTargets != nil {
+		s.HashTargets = *o.HashTargets
+	}
 	if s.Components, err = snapshot.ParseComponents(orDefault(o.Components, c.Components)); err != nil {
 		return s, err
 	}

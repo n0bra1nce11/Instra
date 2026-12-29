@@ -180,7 +180,7 @@ type AssessmentSummary struct {
 
 // AssessmentQuery filters the history. Results are newest first.
 type AssessmentQuery struct {
-	Kind   string
+	Kind   string // a kind, or "artifact" for everything but comparisons
 	Text   string
 	Cursor int64
 	Limit  int
@@ -190,7 +190,7 @@ type AssessmentQuery struct {
 func (s *Store) ListAssessments(ctx context.Context, q AssessmentQuery) ([]AssessmentSummary, int64, error) {
 	limit := pageLimit(q.Limit)
 	rows, err := s.db.QueryContext(ctx, `SELECT n, kind, title, created_at, artifact, sha256, incomplete, evidence_n, n_info, n_review, n_issue FROM assessments
-		WHERE (?1 = 0 OR n < ?1) AND (?2 = '' OR kind = ?2) AND (?3 = '' OR instr(lower(title), lower(?3)) > 0 OR sha256 = lower(?3)) ORDER BY n DESC LIMIT ?4`, q.Cursor, q.Kind, q.Text, limit+1)
+		WHERE (?1 = 0 OR n < ?1) AND (?2 = '' OR kind = ?2 OR ?2 = 'artifact' AND kind <> 'comparison') AND (?3 = '' OR instr(lower(title), lower(?3)) > 0 OR sha256 = lower(?3)) ORDER BY n DESC LIMIT ?4`, q.Cursor, q.Kind, q.Text, limit+1)
 	if err != nil {
 		return nil, 0, explain(err)
 	}
@@ -231,8 +231,10 @@ func (s *Store) Evidence(ctx context.Context, id string, q EvidenceQuery) (out [
 	if !ok {
 		return nil, 0, 0, notFound("assessment", id)
 	}
-	where := " FROM evidence WHERE assessment = ? AND (? = '' OR class = ?) AND (? = '' OR category = ?) AND (? = '' OR instr(lower(subject), lower(?)) > 0 OR instr(category, lower(?)) > 0)"
-	args := []any{n, q.Class, q.Class, q.Category, q.Category, q.Text, q.Text, q.Text}
+	where := " FROM evidence WHERE assessment = ? AND (? = '' OR class = ?) AND (? = '' OR category = ?) AND (? = '' OR instr(lower(subject), lower(?)) > 0 OR instr(category, lower(?)) > 0" +
+		" OR instr(lower(coalesce(json_extract(doc, '$.source.file'), json_extract(doc, '$.source.artifact'), '') || ':' || coalesce(json_extract(doc, '$.source.line'), '')), lower(?)) > 0" +
+		" OR instr(lower(json_extract(doc, '$.explanation')), lower(?)) > 0)"
+	args := []any{n, q.Class, q.Class, q.Category, q.Category, q.Text, q.Text, q.Text, q.Text, q.Text}
 	if len(q.IDs) > 0 {
 		ids := q.IDs[:min(len(q.IDs), maxPage)]
 		where += " AND id IN (?" + strings.Repeat(",?", len(ids)-1) + ")"
@@ -322,6 +324,7 @@ func (s *Store) Findings(ctx context.Context, q FindingQuery) ([]FindingRow, int
 type Policy struct {
 	KeepLast int
 	MaxAge   time.Duration
+	Only     []string // if not nil, IDs the user confirmed; no other is deleted
 }
 
 // Prune deletes assessments and returns their IDs. A dry run only lists them.
@@ -352,8 +355,16 @@ func (s *Store) Prune(ctx context.Context, p Policy, dryRun bool) ([]string, err
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		confirmed := map[string]bool{}
+		for _, id := range p.Only {
+			confirmed[id] = true
+		}
 		for _, n := range ns {
-			ids = append(ids, makeID("assessment", n))
+			id := makeID("assessment", n)
+			if p.Only != nil && !confirmed[id] {
+				continue
+			}
+			ids = append(ids, id)
 			if !dryRun {
 				if err := deleteRow(ctx, tx, "assessment", n, ""); err != nil {
 					return err

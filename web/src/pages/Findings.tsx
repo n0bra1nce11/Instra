@@ -59,7 +59,7 @@ export function Findings() {
               </li>
             ))}
           </ul>
-          <More more={list.more} loading={list.loading} />
+          <More more={list.more} />
         </>
       ) : (
         !list.error && (

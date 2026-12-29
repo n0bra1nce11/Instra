@@ -86,6 +86,7 @@ export interface PackageFile {
   format?: string
   executable?: boolean
   conffile?: boolean
+  redacted?: boolean
   issues?: string[]
 }
 export interface PackageInfo {

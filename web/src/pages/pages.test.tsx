@@ -102,8 +102,9 @@ describe('inspect', () => {
     expect(
       await screen.findByRole('heading', { name: 'install.sh', level: 1 }, { timeout: 3000 }),
     ).toBeInTheDocument()
-    expect(calls[0]?.path).toBe('inspections?name=install%20me.sh')
-    expect(calls[0]?.body).toBeInstanceOf(File)
+    const sent = calls.find((c) => c.method === 'POST')
+    expect(sent?.path).toMatch(/^inspections\?name=install%20me\.sh&job=[\w-]{36}$/)
+    expect(sent?.body).toBeInstanceOf(File)
   })
 
   it('cancels', async () => {
@@ -147,7 +148,7 @@ describe('inspect', () => {
       new File([], 'empty.sh'),
     )
     expect(screen.getByRole('button', { name: 'Inspect without running' })).toBeDisabled()
-    expect(calls).toHaveLength(0)
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
   })
 })
 
@@ -285,7 +286,7 @@ describe('snapshots', () => {
       'GET snapshots?': { snapshots: null, next: 0 },
       'GET assessments': { assessments: null, next: 0 },
       'DELETE snapshots/snapshot-002': (c: Call) =>
-        (c.body as { with_assessments: boolean }).with_assessments
+        (c.body as { with_assessments: string[] }).with_assessments.includes('assessment-007')
           ? { deleted: [] }
           : new Fail(409, 'referenced', 'in use', ['assessment-007']),
     })
@@ -374,5 +375,178 @@ describe('settings', () => {
     ])
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete them' }))
     expect(await screen.findByText('Removed 1 assessment.')).toBeInTheDocument()
+    expect(calls.findLast((c) => c.method === 'POST')?.body).toMatchObject({
+      confirm: true,
+      ids: ['assessment-001'],
+    })
+  })
+})
+
+describe('background work', () => {
+  const running = {
+    id: 'j-1',
+    kind: 'snapshot',
+    label: 'nightly',
+    state: 'running',
+    done: 5,
+    started_at: '',
+  }
+  const lists = {
+    'GET settings': { default_scope: { components: ['filesystem'] } },
+    'GET snapshots': { snapshots: [], next: 0 },
+    'GET assessments': { assessments: [], next: 0 },
+  }
+
+  it('is found again after a page change and can be cancelled', async () => {
+    let state = 'running'
+    serve({
+      ...lists,
+      'GET jobs': { jobs: [{ ...running, kind: 'comparison', id: 'other' }, running] },
+      'GET jobs/j-1': () => ({ ...running, state }),
+      'DELETE jobs/j-1': () => {
+        state = 'cancelled'
+        return undefined
+      },
+    })
+    open('/snapshots')
+    expect(await screen.findByText('Creating snapshot nightly')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Create snapshot' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await screen.findByText('Cancelled. Nothing was stored.')).toBeInTheDocument()
+  })
+
+  it('survives a failed progress request', async () => {
+    let n = 0
+    serve({
+      ...lists,
+      'GET jobs': { jobs: [running] },
+      'GET jobs/j-1': () => (++n === 1 ? new Fail(500, 'internal', 'hiccup') : running),
+    })
+    open('/snapshots')
+    await waitFor(() => expect(n).toBeGreaterThan(1), { timeout: 3000 })
+    expect(screen.getByRole('progressbar')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('hiccup')).toBeNull())
+  })
+
+  it('is cancelled by its ID when the answer has not arrived', async () => {
+    const calls = serve({
+      'GET jobs': { jobs: [] },
+      'POST inspections': never,
+      'DELETE jobs/': undefined,
+      'GET jobs/': (c: Call) => ({
+        ...running,
+        id: c.path.slice(5),
+        kind: 'inspection',
+        state: 'succeeded',
+        result: { id: 'assessment-001' },
+      }),
+      'GET assessments/assessment-001/evidence': evidencePage,
+      'GET assessments/assessment-001': reply,
+    })
+    open('/inspect')
+    await userEvent.upload(
+      await screen.findByLabelText(/Choose a shell script/),
+      new File(['x'], 'a.sh'),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Inspect without running' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    // It had already finished, so the result is shown instead of a false claim.
+    expect(await screen.findByRole('heading', { name: 'install.sh', level: 1 })).toBeInTheDocument()
+    const id = /job=([\w-]+)/.exec(calls.find((c) => c.method === 'POST')?.path ?? '')?.[1]
+    expect(calls.find((c) => c.method === 'DELETE')?.path).toBe(`jobs/${id}`)
+  })
+})
+
+describe('honest lists', () => {
+  it('reports a failed artifact list', async () => {
+    serve({
+      'GET settings': { default_scope: { components: ['filesystem'] } },
+      'GET snapshots': { snapshots: snaps, next: 0 },
+      'GET assessments': new Fail(500, 'internal', 'artifacts broke'),
+    })
+    open('/snapshots')
+    expect(await screen.findByText('artifacts broke')).toBeInTheDocument()
+  })
+
+  it('says when a sort covers only the loaded rows, and keeps focus at the end', async () => {
+    const more = { ...summary, id: 'assessment-000', title: 'older.sh' }
+    serve({
+      'GET assessments': (c: Call) =>
+        c.path.endsWith('cursor=1')
+          ? { assessments: [more], next: 0 }
+          : { assessments: [summary], next: 1 },
+    })
+    open('/assessments')
+    await userEvent.click(await screen.findByRole('button', { name: 'Evidence' }))
+    expect(screen.getByText(/covers the rows shown, not the whole list/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    await screen.findByText('older.sh')
+    expect(screen.getByText('All rows are shown.')).toHaveFocus()
+    expect(screen.queryByText(/covers the rows shown/)).toBeNull()
+  })
+
+  it('marks redacted names and scripts that were cut off', async () => {
+    const file = { type: 'file', mode: '0644', size: 1, owner: 'root', group: 'root' }
+    serve({
+      'GET assessments/assessment-001/evidence': evidencePage,
+      'GET assessments/assessment-001/files': {
+        files: [
+          { ...file, path: '/a/[redacted]', redacted: true },
+          { ...file, path: '/a/[redacted]', redacted: true },
+        ],
+        next: 0,
+        total: 2,
+      },
+      'GET assessments/assessment-001': {
+        ...reply,
+        file_count: 2,
+        assessment: {
+          ...reply.assessment,
+          package: {
+            name: 'p',
+            version: '1',
+            architecture: 'all',
+            maintainer: 'm',
+            description: 'd',
+            unpacked_bytes: 2,
+            dependencies: null,
+            conffiles: null,
+            scripts: [{ name: 'postinst', size: 1, dialect: 'sh', syntax: 'ok', truncated: true }],
+          },
+        },
+      },
+    })
+    open('/assessments/assessment-001')
+    expect(await screen.findAllByText('name redacted')).toHaveLength(2)
+    expect(screen.getByRole('region', { name: 'Package' })).toHaveTextContent(
+      'postinst: not fully analysed',
+    )
+  })
+
+  it('returns focus to where the evidence was opened', async () => {
+    serve({
+      'GET assessments/assessment-001/evidence': evidencePage,
+      'GET assessments/assessment-001': reply,
+    })
+    open('/assessments/assessment-001')
+    const subject = await screen.findByRole('button', { name: evidence.subject.value })
+    await userEvent.click(subject)
+    const panel = await screen.findByRole('complementary', { name: 'Selected evidence' })
+    await waitFor(() => expect(panel).toHaveFocus())
+    await userEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+    expect(subject).toHaveFocus()
+  })
+
+  it('asks again before another incompatible pair is compared', async () => {
+    serve({
+      'GET snapshots': { snapshots: snaps, next: 0 },
+      'GET assessments': { assessments: [], next: 0 },
+      'POST comparisons': new Fail(409, 'incompatible_snapshots', 'different computers'),
+    })
+    open('/changes')
+    await userEvent.click(await screen.findByRole('button', { name: 'Compare' }))
+    await userEvent.click(await screen.findByLabelText(/Compare anyway/))
+    await userEvent.selectOptions(screen.getByLabelText('Before'), 'snapshot-002')
+    expect(screen.getByLabelText(/Compare anyway/)).not.toBeChecked()
   })
 })

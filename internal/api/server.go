@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"path"
 	"strconv"
@@ -32,10 +33,13 @@ import (
 const KeyHeader = "X-Instra-Key"
 
 const (
-	cookieName  = "instra_session"
 	maxJSON     = 1 << 20
 	jsonTimeout = 15 * time.Second
 )
+
+// bodyWait limits how long an unread request body can hold a connection open.
+// Handlers that read a body extend it. Tests shorten it.
+var bodyWait = 5 * time.Second
 
 // Options configures a server.
 type Options struct {
@@ -49,6 +53,7 @@ type Server struct {
 	app     *app.App
 	auth    *auth.Manager
 	host    string
+	cookie  string // name; includes the port, because ports share cookies
 	files   fs.FS
 	log     *slog.Logger
 	jobs    *jobs
@@ -68,11 +73,15 @@ func New(a *app.App, m *auth.Manager, o Options) (*Server, error) {
 	if err := config.LoopbackAddress(o.Address); err != nil {
 		return nil, err
 	}
+	_, port, err := net.SplitHostPort(o.Address)
+	if err != nil {
+		return nil, err
+	}
 	u, err := newUploads(a.Store.Dir())
 	if err != nil {
 		return nil, err
 	}
-	return &Server{app: a, auth: m, host: o.Address, files: o.Files, log: o.Log, jobs: newJobs(), uploads: u,
+	return &Server{app: a, auth: m, host: o.Address, cookie: "instra_session_" + port, files: o.Files, log: o.Log, jobs: newJobs(o.Log), uploads: u,
 		csp: "default-src 'none'; script-src 'self'; style-src 'self' " + report.StyleHash() + "; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"}, nil
 }
 
@@ -141,6 +150,9 @@ func (s *Server) Handler() http.Handler {
 // guard applies to every request, static files included.
 func (s *Server) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 { // net/http would wait for the body of a refused request
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyWait))
+		}
 		h := w.Header()
 		h.Set("Content-Security-Policy", s.csp)
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -172,7 +184,7 @@ func (s *Server) endpoint(rt route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		if !rt.public {
-			c, err := r.Cookie(cookieName)
+			c, err := r.Cookie(s.cookie)
 			if err != nil || !s.auth.Check(c.Value, r.Header.Get(KeyHeader)) {
 				s.fail(w, &problem{http.StatusUnauthorized, "unauthenticated", "Your session has ended. Open the sign-in link that 'instra ui' prints.", nil})
 				return

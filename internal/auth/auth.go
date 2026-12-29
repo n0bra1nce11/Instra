@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
@@ -23,6 +24,7 @@ const (
 	TokenLife   = 5 * time.Minute
 	maxFailures = 10 // per minute
 	maxSessions = 8
+	maxKeys     = 8 // tabs of one browser
 )
 
 // Session holds the two secrets of a signed-in browser. Both are needed for
@@ -30,7 +32,7 @@ const (
 type Session struct{ Cookie, Key string }
 
 type session struct {
-	key  [32]byte
+	keys [][32]byte // one for each tab, oldest first
 	used time.Time
 }
 
@@ -66,8 +68,9 @@ func (m *Manager) Issue() string {
 	return t
 }
 
-// Exchange turns a token into a session. A token works once.
-func (m *Manager) Exchange(token string) (Session, error) {
+// Exchange turns a token into a session. A token works once. If cookie belongs
+// to a live session, that session gets another key, so other tabs stay signed in.
+func (m *Manager) Exchange(token, cookie string) (Session, error) {
 	sum := sha256.Sum256([]byte(token))
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -85,7 +88,12 @@ func (m *Manager) Exchange(token string) (Session, error) {
 	m.expires = time.Time{}
 	m.prune(now)
 	s := Session{secret(), secret()}
-	m.sessions[sha256.Sum256([]byte(s.Cookie))] = session{sha256.Sum256([]byte(s.Key)), now}
+	old, known := m.sessions[sha256.Sum256([]byte(cookie))]
+	if known {
+		s.Cookie = cookie
+	}
+	keys := append(slices.Clone(old.keys), sha256.Sum256([]byte(s.Key)))
+	m.sessions[sha256.Sum256([]byte(s.Cookie))] = session{keys[max(0, len(keys)-maxKeys):], now}
 	return s, nil
 }
 
@@ -117,7 +125,11 @@ func (m *Manager) Check(cookie, key string) bool {
 		delete(m.sessions, id)
 		return false
 	}
-	if subtle.ConstantTimeCompare(k[:], s.key[:]) != 1 || !ok {
+	match := 0
+	for _, x := range s.keys {
+		match |= subtle.ConstantTimeCompare(k[:], x[:])
+	}
+	if match != 1 || !ok {
 		return false
 	}
 	s.used = now

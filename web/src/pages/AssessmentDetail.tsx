@@ -280,7 +280,7 @@ function PackageView({ p }: { p: PackageInfo }) {
                   {p.scripts.map((s) => (
                     <li key={s.name}>
                       <span className="mono">{s.name}</span>:{' '}
-                      {s.syntax === 'ok'
+                      {s.syntax === 'ok' && !s.truncated
                         ? 'analysed'
                         : `not fully analysed${s.syntax_error ? ` (${s.syntax_error})` : ''}`}
                       , {bytes(s.size)}
@@ -343,7 +343,9 @@ const fileColumns: Column<PackageFile>[] = [
     key: 'notes',
     title: 'Notes',
     render: (f) =>
-      [f.conffile && 'configuration file', ...(f.issues ?? [])].filter(Boolean).join('; '),
+      [f.redacted && 'name redacted', f.conffile && 'configuration file', ...(f.issues ?? [])]
+        .filter(Boolean)
+        .join('; '),
   },
 ]
 
@@ -373,9 +375,10 @@ function Files({ id }: { id: string }) {
             caption="Files in the package"
             columns={fileColumns}
             rows={list.rows}
-            id={(f) => `${f.path} ${f.type}`}
+            id={(f, n) => `${n} ${f.path}`}
+            partial={list.more !== undefined}
           />
-          <More more={list.more} loading={list.loading} />
+          <More more={list.more} />
         </>
       ) : (
         !list.error && <EmptyState title="No file matches." />

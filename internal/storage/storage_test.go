@@ -293,7 +293,7 @@ func TestDeletedSnapshotIsNotReadAsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DeleteSnapshot(ctx, id, false); err != nil {
+	if _, err := s.DeleteSnapshot(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	failed := false
@@ -312,12 +312,15 @@ func TestDeleteReferencedSnapshotRefused(t *testing.T) {
 	a.Kind = assessment.Comparison
 	a.Comparison = &assessment.Compared{Before: assessment.SnapshotInfo{ID: x}, After: assessment.SnapshotInfo{ID: y}}
 	a = save(t, s, a)
-	_, err := s.DeleteSnapshot(ctx, "x", false)
+	_, err := s.DeleteSnapshot(ctx, "x")
 	var ref *ReferencedError
 	if !errors.As(err, &ref) || ref.Assessments[0] != a.ID {
 		t.Fatalf("%v", err)
 	}
-	gone, err := s.DeleteSnapshot(ctx, "x", true)
+	if _, err := s.DeleteSnapshot(ctx, "x", "assessment-999"); !errors.As(err, &ref) {
+		t.Error("an unconfirmed comparison would be deleted")
+	}
+	gone, err := s.DeleteSnapshot(ctx, "x", a.ID)
 	if err != nil || len(gone) != 1 || gone[0] != a.ID {
 		t.Fatalf("%v %v", gone, err)
 	}
@@ -481,6 +484,9 @@ func TestPrune(t *testing.T) {
 	}
 	if l, _, _ := s.ListAssessments(ctx, AssessmentQuery{}); len(l) != 5 {
 		t.Fatal("a dry run deleted data")
+	}
+	if ids, err := s.Prune(ctx, Policy{KeepLast: 2, Only: []string{}}, false); err != nil || len(ids) != 0 {
+		t.Fatalf("unconfirmed assessments were deleted: %v %v", ids, err)
 	}
 	if ids, err = s.Prune(ctx, Policy{MaxAge: 60 * time.Hour, KeepLast: 1}, false); err != nil || len(ids) != 3 {
 		t.Fatalf("%v %v", ids, err)
