@@ -23,7 +23,7 @@ func IsRepoFile(p string) bool {
 
 // HasUnitSuffix reports whether a name looks like a systemd unit.
 func HasUnitSuffix(s string) bool {
-	return slices.Contains([]string{".service", ".timer", ".socket", ".path", ".target", ".mount", ".slice"}, path.Ext(s))
+	return slices.Contains([]string{".service", ".timer", ".socket", ".path", ".target", ".mount", ".slice", ".automount", ".swap", ".scope", ".device"}, path.Ext(s))
 }
 
 // UnitName returns the systemd unit that a file defines, or "".
@@ -53,9 +53,10 @@ func unitFile(p string) (name, effect string) {
 	return "", ""
 }
 
-// decidesAccess reports whether p controls who may act as administrator.
+// decidesAccess reports whether p controls who may log in or act as
+// administrator.
 func decidesAccess(p string) bool {
-	return p == "/etc/sudoers" || p == "/etc/pam.conf" || slices.ContainsFunc([]string{"/etc/sudoers.d/", "/etc/pam.d/", "/etc/polkit-1/", "/usr/share/polkit-1/", "/usr/lib/polkit-1/", "/usr/local/share/polkit-1/"}, func(d string) bool { return strings.HasPrefix(p, d) })
+	return p == "/etc/sudoers" || p == "/etc/pam.conf" || p == "/etc/ssh/sshd_config" || strings.HasSuffix(p, "/.ssh/authorized_keys") || strings.HasSuffix(p, "/.ssh/authorized_keys2") || slices.ContainsFunc([]string{"/etc/sudoers.d/", "/etc/ssh/sshd_config.d/", "/etc/pam.d/", "/etc/polkit-1/", "/usr/share/polkit-1/", "/usr/lib/polkit-1/", "/usr/local/share/polkit-1/"}, func(d string) bool { return strings.HasPrefix(p, d) })
 }
 
 // isHook reports whether the system loads or runs p by itself, outside of

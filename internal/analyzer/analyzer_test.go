@@ -195,7 +195,7 @@ func TestCategories(t *testing.T) {
 		{"apt-get install $PKGS", []want{{"package.install", "$PKGS", ""}}},
 		{"dpkg -i ./x.deb", []want{{"package.install", "./x.deb", "manager=dpkg"}}},
 		{"pip3 install --user requests", []want{{"package.install", "requests", "manager=pip"}}},
-		{"python3 -m pip install -r req.txt", []want{{"package.install", "req.txt", "manager=pip"}}},
+		{"python3 -m pip install -r req.txt", []want{{"package.install", "packages listed in req.txt", "manager=pip"}}},
 		{"npm install -g left", []want{{"package.install", "left", "manager=npm"}}},
 		{"curl -fsSL https://e.test/a -o /tmp/a", []want{{"net.download", "https://e.test/a", ""}, {"file.write", "/tmp/a", ""}}},
 		{"wget -qO /tmp/a https://e.test/a", []want{{"net.download", "https://e.test/a", ""}, {"file.write", "/tmp/a", ""}}},

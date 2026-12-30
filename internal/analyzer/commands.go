@@ -34,7 +34,7 @@ var about = map[string][2]string{
 	"dynamic.command":   {"Runs a command that is only known at run time.", "Static analysis cannot show what this would do."},
 	"process.invoke":    {"Runs another program.", "The behaviour of that program was not analysed."},
 	"script.source":     {"Runs shell code from another file.", "The contents of that file were not analysed."},
-	"access.rules":      {"Could change who may act as administrator.", "These rules decide which users and programs get elevated rights."},
+	"access.rules":      {"Could change who may log in or act as administrator.", "These files decide who can log in or gets elevated rights."},
 	"system.hook":       {"Could change a file that the system loads by itself.", "Such files take effect without anyone starting the software."},
 	"account.change":    {"Could change user or group accounts.", "Accounts and group membership grant access."},
 }
@@ -211,6 +211,9 @@ var startupDirs = set("~", "/root", "/etc/skel", "/etc", "/etc/zsh", "/etc/profi
 func (w *walker) implied(t target, sc scope, extra attrs) {
 	raw := strings.Trim(t.raw, `"'`)
 	list := pathinfo.Categories(raw)
+	if len(list) == 0 && extra["child"] == "" && w.special(t, raw, sc, extra) {
+		return
+	}
 	if name := extra["child"]; name != "" && len(list) == 0 && !strings.HasPrefix(raw, "/etc/init.d/") {
 		joined := strings.TrimSuffix(raw, "/") + "/" + name
 		if list = pathinfo.Categories(joined); len(list) > 0 || strings.HasPrefix(joined, "/etc/init.d/") {
@@ -246,6 +249,22 @@ func (w *walker) implied(t target, sc scope, extra attrs) {
 	if strings.HasSuffix(unit, ".timer") {
 		w.emit("schedule.register", "unit", clean(unit), t.cert, sc, attrs{"effect": effect, "manager": at["manager"]})
 	}
+}
+
+// special handles a write into a directory whose files take effect by being
+// there, when their names are not known.
+func (w *walker) special(t target, dir string, sc scope, extra attrs) bool {
+	found := false
+	for _, c := range pathinfo.Categories(dir + "/x") {
+		w.emit(c, t.kind, t.value, evidence.Unresolved, sc, attrs{"effect": extra["effect"]})
+		found = true
+	}
+	if !found && pathinfo.UnitName(dir+"/x.service") != "" {
+		w.emit("service.register", "unit", "(files in "+t.value+")", evidence.Unresolved, sc,
+			attrs{"effect": extra["effect"], "action": "write unit file", "manager": pathinfo.UnitManager(dir + "/x.service")})
+		found = true
+	}
+	return found
 }
 
 func (t target) resolvedIgnored() bool {
@@ -317,6 +336,9 @@ func (w *walker) command(args []word, sc scope, from int) {
 		if args[0].node != nil {
 			w.linkVariables(i, args[0].node)
 		}
+		if sc.in != nil && namesShell(name) && (len(args) == 1 || args[1].text == "-" || args[1].text == "-s") {
+			w.linkInput(i, sc.in)
+		}
 		if lower := strings.ToLower(name); len(args) > 1 && (strings.Contains(lower, "sudo") || strings.Contains(lower, "root")) && sc.wrappers < maxWrapperDepth {
 			sc.wrappers++
 			sc.lowConf = "The command prefix is a variable that appears to hold a privilege wrapper."
@@ -329,14 +351,14 @@ func (w *walker) command(args []word, sc scope, from int) {
 		return
 	}
 	w.known = false
-	if fn := w.funcs[name]; fn != nil && (fn.defined || w.inFunc > 0) {
+	if fn := w.funcs[name]; fn != nil && !sc.noFuncs && (fn.defined || w.inFunc > 0) {
 		if fn.cd {
 			w.dir = cwd{}
 		}
 		if sc.in != nil && sc.in.fn == nil && len(w.calls) < 1000 {
 			w.calls = append(w.calls, inputCall{fn, sc.in})
 		}
-		if tool(name) == "" {
+		if tool(name) == "" && fn.applies(sc) {
 			w.known = true
 			return // the function body is analysed where it is defined
 		}
@@ -362,6 +384,37 @@ func (w *walker) command(args []word, sc scope, from int) {
 	w.emit("process.invoke", "command", clean(name), evidence.Explicit, sc, attrs{"unclassified": "true"})
 }
 
+// inShell lists wrappers that run their text in the current shell. All others
+// start a program, so functions of the script do not apply.
+var inShell = set("eval", "trap", "alias", ".", "source")
+
+// applies reports whether a call certainly reaches the function.
+func (f *function) applies(sc scope) bool {
+	return f.certain && slices.ContainsFunc(f.owners, func(o string) bool {
+		return o == "" || slices.Contains(sc.tags, functionTag(o))
+	})
+}
+
+func functionTag(name string) string {
+	return "function:" + sanitize.Clip(sanitize.Terminal(name), 80)
+}
+
+// newShell runs f as another shell does, which knows no functions of this one.
+func (w *walker) newShell(sc scope, f func(scope)) {
+	funcs, inFunc := w.funcs, w.inFunc
+	w.funcs, w.inFunc = map[string]*function{}, 0
+	sc.noFuncs, sc.sameShell = false, false
+	w.isolated(func() { f(sc) })
+	w.funcs, w.inFunc = funcs, inFunc
+}
+
+// namesShell reports whether the variable in a command such as "$SHELL" is
+// named like a shell.
+func namesShell(s string) bool {
+	s = strings.ToLower(strings.Trim(s, `"${}`))
+	return strings.HasSuffix(s, "sh") || strings.HasSuffix(s, "shell")
+}
+
 // tool returns the name under which a command is classified, or "".
 func tool(name string) string {
 	if wrappers[name] != nil || handlers[name] != nil {
@@ -379,6 +432,8 @@ func (w *walker) run(name string, args []word, sc scope, from int) {
 	switch t := tool(name); {
 	case wrappers[t] != nil:
 		sc.wrappers++
+		sc.sameShell = inShell[t]
+		sc.noFuncs = sc.noFuncs || !inShell[t]
 		wrappers[t](w, name, args, sc, from)
 	case handlers[t] != nil:
 		handlers[t](w, name, args, sc)
@@ -427,6 +482,12 @@ func (w *walker) runText(label string, a word, sc scope, from int) int {
 func (w *walker) runSource(label, src string, line int, sc scope, frozen bool) {
 	u := &unit{src: []byte(src), variant: w.unit.variant, lineBase: line - 1, frozen: frozen,
 		foreignHome: w.unit.foreignHome || sc.otherHome || w.unit.writes["HOME"] > 0}
+	if sc.bash {
+		u.variant = syntax.LangBash
+	}
+	if sc.sameShell {
+		u.outer = w.unit
+	}
 	if err := u.parse(w.ctx, w.deadline); errors.Is(err, errBudget) {
 		w.outOfTime()
 	} else if err != nil {

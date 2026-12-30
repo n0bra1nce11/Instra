@@ -186,7 +186,7 @@ func TestNothingIsSilent(t *testing.T) {
 		"mapfile -C ./cb -c 1 a", "history -w /etc/x", "ldd ./x", "timeout 5 ./x", "xargs ./x", "npm run build", "groupmod -n a b", "newusers f",
 		"service demo restart", "/etc/init.d/demo stop", "at -f x now", "unknown-tool", "add-apt-repository -r ppa:x/y", "shred /etc/x", "sudo", "su", "chroot /mnt",
 		"alias ls='rm -rf /x'\nls", "perl x.pl", "ruby x.rb", "node x.js", "flatpak update", "snap refresh", "brew upgrade", "gem update", "npx left", "dd of=/etc/x",
-		"python3 -m venv /opt/x", "go build -o /usr/bin/x .", "go run .", "rsync -a a b", "scp a b", "gpasswd -a bob docker", "passwd", "visudo -cf x", "eval", "setcap -r x",
+		"python3 -m venv /opt/x", "go build -o /usr/bin/x .", "go run .", "rsync -a a b", "scp a b", "gpasswd -a bob docker", "passwd", "visudo", "eval", "setcap -r x",
 	} {
 		r := analyze(t, "#!/bin/bash\n"+src+"\n")
 		n := 0

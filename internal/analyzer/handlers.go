@@ -50,7 +50,7 @@ func init() {
 			}
 			sc = w.otherRoot(rest[0], sc)
 			if len(rest) == 1 {
-				w.shellInput("chroot", sc)
+				w.newShell(sc, func(sc scope) { w.shellInput("chroot", sc) })
 				return
 			}
 			w.child(rest[1:], sc, from)
@@ -79,7 +79,7 @@ func init() {
 		"flock": func(w *walker, _ string, args []word, sc scope, from int) {
 			_, rest := options(args, "wE", "timeout conflict-exit-code", true)
 			if len(rest) > 2 && rest[1].text == "-c" {
-				w.runText("flock -c", rest[2], sc, from)
+				w.newShell(sc, func(sc scope) { w.runText("flock -c", rest[2], sc, from) })
 			} else if len(rest) > 1 {
 				w.child(rest[1:], sc, from)
 			} else {
@@ -141,7 +141,11 @@ func init() {
 		"trap": func(w *walker, _ string, args []word, sc scope, from int) {
 			_, rest := options(args, "", "", true)
 			if len(rest) > 1 && rest[0].text != "" && rest[0].text != "-" {
-				w.isolated(func() { w.runText("trap", rest[0], sc.tag("trap"), from) })
+				w.isolated(func() {
+					w.inFunc++ // it runs later, when all functions are defined
+					w.runText("trap", rest[0], sc.tag("trap"), from)
+					w.inFunc--
+				})
 				return
 			}
 			w.known = true
@@ -270,14 +274,14 @@ func init() {
 		"snap": managers["snap"].handle, "flatpak": managers["flatpak"].handle, "dnf": managers["dnf"].handle,
 		"yum": managers["dnf"].handle, "microdnf": managers["dnf"].handle, "zypper": managers["zypper"].handle, "brew": managers["brew"].handle, "apk": managers["apk"].handle,
 		"curl": curl, "wget": wget, "git": git,
-		"aria2c": fetchAny, "scp": fetchAny, "sftp": fetchAny, "rsync": fetchAny, "ftp": fetchAny, "svn": fetchAny, "nc": fetchAny, "ncat": fetchAny,
+		"aria2c": aria2, "scp": scp, "sftp": sftp, "rsync": rsync, "ftp": ftp, "svn": svn, "nc": netcat, "ncat": netcat, "netcat": netcat,
 		"chmod": func(w *walker, _ string, args []word, sc scope) {
 			f, pos := modeArgs(args)
 			if len(pos) < 2 {
 				return
 			}
 			for _, a := range pos[1:] {
-				w.onPath("perm.change", a, sc, attrs{"effect": "mode", "mode": clean(pos[0].text), "recursive": recursive(f)})
+				w.onPath("perm.change", a, sc, attrs{"effect": "mode", "mode": clean(pos[0].text), "recursive": recursive(f), "unclassified": recursive(!pos[0].resolved())})
 			}
 		},
 		"chown": chown, "chgrp": chown,
@@ -408,7 +412,7 @@ func unlessOption(letter, long string) handler {
 func elevate(short, long string) wrapper {
 	return func(w *walker, name string, args []word, sc scope, from int) {
 		f, rest := options(args, short, long, true)
-		if f.has("V", "version", "h", "help", "l", "list", "K", "k", "v") && len(rest) == 0 {
+		if f.has("V", "version", "h", "help", "l", "list", "K", "k") && len(rest) == 0 {
 			w.known = true
 			return
 		}
@@ -422,12 +426,15 @@ func elevate(short, long string) wrapper {
 			sc = w.otherRoot(r, sc)
 		}
 		w.isolated(func() {
+			if name == "sudo" && f.has("i", "login") {
+				w.dir = cwd{} // a login shell starts in another directory
+			}
 			if d, ok := f.get("D", "chdir"); ok && name == "sudo" {
 				w.enter(d, sc)
 			}
 			rest, _ = skipAssignments(rest)
 			if f.has("s", "i", "shell", "login") && len(rest) == 0 {
-				w.shellInput(name, sc)
+				w.newShell(sc, func(sc scope) { w.shellInput(name, sc) })
 			} else if len(rest) > 0 {
 				w.command(rest, sc, from)
 			}
@@ -453,13 +460,15 @@ func switchUser(w *walker, name string, args []word, sc scope, from int) {
 			w.dir = cwd{} // a login shell starts in another directory
 		}
 		if c, ok := f.get("c", "command"); ok {
-			w.runText(name+" -c", c, sc, from)
+			w.newShell(sc, func(sc scope) { w.runText(name+" -c", c, sc, from) })
 		} else if f.has("u", "user") {
 			if len(rest) > 0 {
 				w.command(rest, sc, from)
 			}
+		} else if len(rest) > 1 { // operands after the user are for the shell
+			shell(w, "sh", rest[1:], sc, from)
 		} else if sc.in != nil {
-			w.shellInput(name, sc)
+			w.newShell(sc, func(sc scope) { w.shellInput(name, sc) })
 		}
 	})
 }
@@ -482,7 +491,8 @@ func shell(w *walker, name string, args []word, sc scope, from int) {
 		w.known = true // -n only checks the syntax
 		return
 	}
-	w.isolated(func() {
+	sc.bash = name == "bash" || name == "zsh" || name == "ksh"
+	w.newShell(sc, func(sc scope) {
 		switch {
 		case f.has("c"):
 			if len(rest) > 0 {
@@ -506,6 +516,7 @@ func source(w *walker, _ string, args []word, sc scope, from int) {
 	switch {
 	case len(args) == 0:
 	case isStdin(args[0].text):
+		sc.sameShell = true
 		w.shellInput("source", sc)
 		w.dir = cwd{}
 	case hasSubstitution(args[0]):
@@ -555,16 +566,39 @@ func findCmd(w *walker, _ string, args []word, sc scope, from int) {
 				}
 				inner := make([]word, 0, end-i)
 				for _, a := range args[i+1 : end] {
-					if a.text == "{}" {
+					if a.text != "{}" && strings.Contains(a.text, "{}") {
+						a = word{text: strings.ReplaceAll(a.text, "{}", "(each file found)"), cert: evidence.Unresolved}
+					} else if a.text == "{}" {
 						a = word{text: r.text, cert: weaker(r.cert, evidence.Inferred), under: true, tilde: r.tilde}
 					}
 					inner = append(inner, a)
 				}
 				w.child(inner, sc, from)
 			}
+			if len(roots) > 16 {
+				w.emit("process.invoke", "command", "find", evidence.Explicit, sc, attrs{"unclassified": "true"})
+			}
 			i = end
 		}
 	}
+}
+
+// fileName returns the name of the file that a word stands for. The directory
+// may be unknown, but the name must be written out in full.
+func fileName(a word) (string, bool) {
+	i := strings.LastIndexByte(a.text, '/')
+	name := a.text[i+1:]
+	if a.under || a.clipped || name == "" || name == "." || name == ".." || !a.resolved() && (i < 0 || strings.ContainsAny(name, "$`\"'(){}[]*?\\ \t\n")) {
+		if a.resolved() && !a.under && i == len(a.text)-1 {
+			return path.Base(a.text), path.Base(a.text) != "/"
+		}
+		if t := strings.TrimSuffix(name, `"`); !a.resolved() && t != name && strings.HasPrefix(a.text, `"`) {
+			a.text = a.text[:len(a.text)-1]
+			return fileName(a)
+		}
+		return "", false
+	}
+	return name, true
 }
 
 func copyFiles(w *walker, name string, args []word, sc scope) {
@@ -621,10 +655,14 @@ func copyFiles(w *walker, name string, args []word, sc scope) {
 		if name == "ln" {
 			one["link_target"] = clean(s.text)
 		}
-		base := path.Base(s.text)
+		base, named := fileName(s)
 		switch {
-		case intoDir && s.resolved() && !s.under && !s.multi:
-			w.write(word{text: strings.TrimSuffix(dest.text, "/") + "/" + base, cert: weaker(dest.cert, s.cert), tilde: dest.tilde}, sc, one)
+		case intoDir && named:
+			cert := s.cert
+			if !s.resolved() {
+				cert = evidence.Inferred // the name is known, only its origin is not
+			}
+			w.write(word{text: strings.TrimSuffix(dest.text, "/") + "/" + base, cert: weaker(dest.cert, cert), tilde: dest.tilde}, sc, one)
 		case intoDir:
 			if !whole {
 				w.write(word{text: dest.text, cert: weaker(dest.cert, evidence.Inferred), tilde: dest.tilde, under: true}, sc, one)
@@ -633,7 +671,7 @@ func copyFiles(w *walker, name string, args []word, sc scope) {
 		case s.multi && len(sources) > 1:
 			continue // options, or a file that the other operands cover
 		default:
-			if s.resolved() && base != "." && base != "/" && !f.has("T", "no-target-directory") {
+			if named && !f.has("T", "no-target-directory") {
 				one["child"] = clean(base) // used if the destination is a directory
 			}
 			w.write(dest, sc, one)
@@ -652,7 +690,7 @@ func sed(w *walker, name string, args []word, sc scope) {
 	} else if len(scripts) == 0 && len(pos) > 0 {
 		scripts, pos = pos[:1], pos[1:]
 	}
-	if w.known = len(scripts) > 0; !w.known {
+	if w.known = len(scripts) > 0 || f.has("f", "file"); !w.known {
 		return
 	}
 	for _, s := range scripts {
@@ -699,14 +737,38 @@ func awk(w *walker, name string, args []word, sc scope) {
 	}
 }
 
+var tarSpec = spec{
+	short: "fCTXbgIKNVFHL",
+	long: `file directory files-from exclude exclude-from strip-components transform use-compress-program owner group mode mtime format to-command checkpoint-action
+		info-script new-volume-script rmt-command rsh-command one-top-level newer after-date label blocking-factor record-size listed-incremental starting-file
+		tape-length level sort suffix xform owner-map group-map quoting-style volno-file newer-mtime exclude-ignore exclude-tag add-file occurrence`,
+	flags: `extract get list create append update diff compare delete catenate concatenate dereference hard-dereference verbose verify version gzip gunzip ungzip
+		bzip2 xz lzma lzip lzop zstd compress uncompress auto-compress no-auto-compress absolute-names same-owner no-same-owner same-permissions preserve-permissions
+		no-same-permissions same-order preserve-order numeric-owner overwrite overwrite-dir no-overwrite-dir keep-old-files skip-old-files keep-newer-files unlink-first
+		recursive-unlink to-stdout touch wildcards no-wildcards wildcards-match-slash anchored no-anchored ignore-case no-ignore-case ignore-zeros
+		ignore-failed-read ignore-command-error sparse totals warning help usage remove-files no-recursion recursion one-file-system exclude-vcs
+		exclude-vcs-ignores exclude-backups exclude-caches selinux acls xattrs no-selinux no-acls no-xattrs delay-directory-restore keep-directory-symlink null
+		no-null seek no-seek force-local interactive confirmation multi-volume checkpoint show-defaults show-omitted-dirs block-number full-time utc backup
+		incremental check-links portability old-archive posix unquote restrict index-file`,
+}
+
 func extractTar(w *walker, _ string, args []word, sc scope) {
 	if len(args) == 0 {
 		return
 	}
 	if !strings.HasPrefix(args[0].text, "-") && args[0].resolved() {
-		args = append([]word{{text: "-" + args[0].text, cert: args[0].cert}}, args[1:]...)
+		// In the old style, the values of all letters follow in order.
+		var list []word
+		rest := args[1:]
+		for _, l := range args[0].text {
+			list = append(list, word{text: "-" + string(l), cert: args[0].cert})
+			if strings.ContainsRune(tarSpec.short, l) && len(rest) > 0 {
+				list, rest = append(list, rest[0]), rest[1:]
+			}
+		}
+		args = append(list, rest...)
 	}
-	f, _ := options(args, "fCTXbgIKNVFHL", "file directory files-from exclude exclude-from strip-components transform use-compress-program owner group mode mtime format to-command checkpoint-action info-script new-volume-script rmt-command rsh-command one-top-level newer after-date label", false)
+	f, _ := parse(args, tarSpec)
 	if f.has("I", "use-compress-program", "to-command", "checkpoint-action", "F", "info-script", "new-volume-script", "rmt-command", "rsh-command") {
 		w.emit("process.invoke", "command", "tar", evidence.Explicit, sc, attrs{"inline_code": "true"}) // it starts another program
 	}
@@ -877,7 +939,16 @@ func (m packageManager) handle(w *walker, _ string, args []word, sc scope) {
 		return
 	}
 	for _, o := range strings.Fields(m.extra) {
+		if o == "r" || o == "requirement" {
+			for _, a := range f[o] {
+				w.emit("package.install", "package_set", "packages listed in "+clean(a.text), evidence.Unresolved, sc, at)
+			}
+			continue
+		}
 		list = append(list[:len(list):len(list)], f[o]...)
+	}
+	if m.name == "flatpak" && verb == "install" && len(list) > 1 && !strings.Contains(list[0].text, ".") {
+		list = list[1:] // the first operand is the remote
 	}
 	switch {
 	case len(list) > 0:
@@ -1080,11 +1151,13 @@ var (
 )
 
 // addresses drops operands that are more likely options or their values.
-func (w *walker) addresses(f flags, list []word) []word {
+func (w *walker) addresses(f flags, list []word, tool string, sc scope) []word {
 	for name, values := range f {
 		if sensitiveName(name) || name == "pass" || name == "proxy-pass" {
 			for _, v := range values {
-				w.secret(v.text) // also covers abbreviated option names
+				if !locates(name, v.text) {
+					w.secret(v.text) // also covers abbreviated option names
+				}
 			}
 		}
 	}
@@ -1095,8 +1168,10 @@ func (w *walker) addresses(f flags, list []word) []word {
 			continue
 		}
 		if a.multi && len(list) > 1 {
+			w.emit("process.invoke", "command", tool, evidence.Explicit, sc, attrs{"unclassified": "true"}) // unknown options
 			continue
 		}
+		w.userinfo(a.text)
 		if a.unsure {
 			a.cert = evidence.Unresolved
 		}
@@ -1117,7 +1192,7 @@ func (w *walker) outputs(f flags, sc scope, via string, names ...string) {
 
 func curl(w *walker, _ string, args []word, sc scope) {
 	f, urls := parse(args, curlSpec)
-	urls = w.addresses(f, append(urls, f["url"]...))
+	urls = w.addresses(f, append(urls, f["url"]...), "curl", sc)
 	w.known = len(urls) == 0 && f.has("V", "version", "h", "help", "M", "manual")
 	at := attrs{}
 	if f.has("k", "insecure") {
@@ -1136,7 +1211,7 @@ func curl(w *walker, _ string, args []word, sc scope) {
 		switch {
 		case i < len(outs) && outs[i].text != "-":
 			w.write(inDir(dir, hasDir, outs[i]), sc, attrs{"effect": "create", "via": "curl"})
-		case len(outs) == 0 && f.has("O", "remote-name", "remote-name-all"):
+		case i >= len(outs) && f.has("O", "remote-name", "remote-name-all"):
 			w.write(inDir(dir, hasDir, urlFile(u)), sc, attrs{"effect": "create", "via": "curl"})
 		}
 	}
@@ -1145,7 +1220,7 @@ func curl(w *walker, _ string, args []word, sc scope) {
 
 func wget(w *walker, _ string, args []word, sc scope) {
 	f, urls := parse(args, wgetSpec)
-	urls = w.addresses(f, urls)
+	urls = w.addresses(f, urls, "wget", sc)
 	w.known = len(urls) == 0 && f.has("V", "version", "h", "help")
 	at := attrs{}
 	if f.has("no-check-certificate") {
@@ -1209,17 +1284,6 @@ func git(w *walker, name string, args []word, sc scope) {
 			w.invoke(name, args, sc)
 		}
 	})
-}
-
-func fetchAny(w *walker, name string, args []word, sc scope) {
-	_, pos := options(args, "eioPpFlcSJ", "rsh port exclude include log-file dir out", false)
-	for _, a := range pos {
-		if strings.Contains(a.text, "://") || name != "rsync" && name != "svn" || strings.Contains(a.text, ":") {
-			w.download(a, sc, name, nil)
-			return
-		}
-	}
-	w.invoke(name, args, sc)
 }
 
 var modeFlags = regexp.MustCompile(`^-[RvcfhHLP]+$`)
@@ -1423,6 +1487,7 @@ func account(w *walker, name string, args []word, sc scope) {
 		return
 	}
 	if name == "visudo" && f.has("c", "check") {
+		w.known = true
 		return
 	}
 	if r, ok := f.get("root", "R", "prefix", "P"); ok {

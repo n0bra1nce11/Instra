@@ -91,7 +91,11 @@ function Actions({ a }: { a: Assessment }) {
 
 function understood(c: ScriptCoverage | undefined) {
   if (!c || (!c.complete && !c.reasons?.length)) return 'Not recorded'
-  return c.complete ? `Yes, all ${plural(c.commands, 'command')}` : 'Only in part'
+  return c.complete
+    ? c.commands === 1
+      ? 'Yes, the only command'
+      : `Yes, all ${plural(c.commands, 'command')}`
+    : 'Only in part'
 }
 
 function Content({ reply, a }: { reply: AssessmentReply; a: Assessment }) {

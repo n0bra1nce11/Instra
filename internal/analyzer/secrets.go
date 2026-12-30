@@ -1,7 +1,10 @@
 package analyzer
 
 import (
+	"cmp"
 	"maps"
+	"regexp"
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -19,9 +22,9 @@ const (
 	maxSecrets = 256
 )
 
-var secretParts = []string{"SECRET", "TOKEN", "PASSWORD", "PASSWD", "PASSPHRASE", "API_KEY", "APIKEY", "ACCESS_KEY", "PRIVATE_KEY", "CREDENTIAL", "BEARER"}
+var secretParts = []string{"SECRET", "TOKEN", "PASSWORD", "PASSWD", "PASSPHRASE", "API_KEY", "APIKEY", "ACCESS_KEY", "PRIVATE_KEY", "CREDENTIAL", "BEARER", "AUTHKEY", "LICENSE_KEY", "JWT"}
 
-var secretEndings = []string{"PASS", "PWD", "PSK", "AUTH", "APIKEY", "AUTH_KEY", "SIGNING_KEY", "ENCRYPTION_KEY"}
+var secretEndings = []string{"PASS", "PW", "PWD", "PSK", "AUTH", "APIKEY", "AUTH_KEY", "SIGNING_KEY", "ENCRYPTION_KEY"}
 
 func sensitiveName(n string) bool {
 	n = strings.ToUpper(strings.ReplaceAll(n, "-", "_"))
@@ -41,8 +44,12 @@ func sensitiveName(n string) bool {
 // locates reports whether a sensitive-looking name holds the place of a secret
 // instead of the secret itself.
 func locates(name, value string) bool {
-	return strings.HasPrefix(value, "/") || strings.HasPrefix(value, "~") || strings.HasPrefix(value, "$") || notSecret(name)
+	return systemPath.MatchString(value) || notSecret(name)
 }
+
+// systemPath matches paths in well-known directories. A random value can start
+// with a slash too, so nothing less is taken for a path.
+var systemPath = regexp.MustCompile(`^(?:~|/(?:etc|run|var|tmp|home|root|opt|usr|srv|dev|mnt|media|boot|proc|sys|lib))(?:/[A-Za-z0-9._@-]{1,64})+/?$`)
 
 // notSecret reports option and variable names that mention a credential but do
 // not carry one.
@@ -81,7 +88,33 @@ func (w *walker) userSecret(v string) {
 }
 
 // credentialLetters lists short options whose value is a credential.
-var credentialLetters = map[string]string{"sshpass": "p", "useradd": "p", "usermod": "p", "groupadd": "p", "groupmod": "p", "unzip": "P", "zip": "P", "curl": "uU"}
+//
+// valueLetters lists all short options of these tools that take a value.
+var valueLetters = map[string]string{"sshpass": "fdepP", "unzip": "dxP", "zip": "bniPt", "curl": curlSpec.short,
+	"useradd": "bcdefgGkKpRPsuZ", "usermod": "cdefgGlpRPsuvVwWZ", "groupadd": "gKpRPU", "groupmod": "gnpRPU"}
+
+var credentialLetters = map[string]string{"sshpass": "p", "useradd": "p", "usermod": "p", "groupadd": "p", "groupmod": "p", "unzip": "P", "zip": "P", "curl": "uUbEx"}
+
+// cookies remembers the values in "name=value; name=value".
+func (w *walker) cookies(v string) {
+	for part := range strings.SplitSeq(v, ";") {
+		if _, value, ok := strings.Cut(part, "="); ok {
+			w.secret(value)
+		}
+	}
+}
+
+// userinfo remembers the password in "user:password@host", with or without a
+// scheme.
+func (w *walker) userinfo(v string) {
+	if _, rest, ok := strings.Cut(v, "://"); ok {
+		v = rest
+	}
+	v, _, _ = strings.Cut(v, "/")
+	if i := strings.LastIndexByte(v, '@'); i > 0 {
+		w.userSecret(v[:i])
+	}
+}
 
 // noteLetters remembers credentials given with a short option.
 func (w *walker) noteLetters(name string, args []word) {
@@ -90,16 +123,30 @@ func (w *walker) noteLetters(name string, args []word) {
 		return
 	}
 	for i, a := range args {
-		if t := a.text; len(t) > 1 && t[0] == '-' && strings.Contains(letters, t[1:2]) {
-			v := t[2:]
+		t := a.text
+		if len(t) < 2 || t[0] != '-' || t[1] == '-' {
+			continue
+		}
+		for j := 1; j < len(t); j++ {
+			if !strings.Contains(valueLetters[name], t[j:j+1]) {
+				continue
+			}
+			v := t[j+1:]
 			if v == "" && i+1 < len(args) {
 				v = args[i+1].text
 			}
-			if name == "curl" {
+			switch l := t[j : j+1]; {
+			case !strings.Contains(letters, l):
+			case l == "b":
+				w.cookies(v)
+			case l == "x":
+				w.userinfo(v)
+			case name == "curl":
 				w.userSecret(v)
-			} else {
+			default:
 				w.secret(v)
 			}
+			break
 		}
 	}
 }
@@ -118,8 +165,17 @@ func (w *walker) noteSecrets(args []word) {
 		}
 		switch {
 		case !isOpt && !(assigned && isAssignment(t)):
-		case opt == "user" || opt == "proxy-user" || opt == "http-user":
+		case opt == "user" || opt == "proxy-user" || opt == "http-user" || opt == "cert" || opt == "proxy-cert":
 			w.userSecret(val)
+		case opt == "cookie":
+			w.cookies(val)
+		case opt == "header":
+			if name, v, _ := strings.Cut(val, ":"); strings.EqualFold(name, "cookie") {
+				w.cookies(v)
+			}
+		case strings.HasSuffix(opt, "proxy"):
+			w.userinfo(val)
+		case !a.resolved() && strings.HasPrefix(val, "$"): // a variable, not a value
 		case (sensitiveName(opt) || opt == "pass" || opt == "password") && !locates(opt, val):
 			w.secret(val)
 		}
@@ -128,6 +184,9 @@ func (w *walker) noteSecrets(args []word) {
 			before, after, _ := strings.Cut(red, sanitize.Marker)
 			if strings.HasPrefix(t, before) && strings.HasSuffix(t, after) && len(before)+len(after) < len(t) {
 				v := strings.Trim(t[len(before):len(t)-len(after)], `"'`)
+				if systemPath.MatchString(v) {
+					continue // the place of a credential
+				}
 				w.secret(v)
 				w.userSecret(v)
 				if f := strings.Fields(v); len(f) == 2 { // Authorization: Basic value
@@ -189,7 +248,11 @@ func wordByte(b byte) bool {
 // scrub removes remembered secrets from text. Ordinary words are removed only
 // where they stand alone.
 func (w *walker) scrub(s string, names bool) string {
-	for v := range w.secrets {
+	if w.ordered == nil || len(w.ordered) != len(w.secrets) {
+		// Longer values first: a shorter one can be a part of them.
+		w.ordered = slices.SortedFunc(maps.Keys(w.secrets), func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
+	}
+	for _, v := range w.ordered {
 		if !strings.Contains(s, v) {
 			continue
 		}

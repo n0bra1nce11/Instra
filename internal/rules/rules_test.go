@@ -161,6 +161,7 @@ func TestDefaultRules(t *testing.T) {
 		{"INS-SCHED-001", mk(P, "schedule.register", "schedule", "user crontab"), mk(P, "process.invoke", "command", "crond")},
 		{"INS-NET-001", mk(O, "socket.added", "socket", "tcp 0.0.0.0:1", "scope", "all_addresses"), mk(O, "socket.added", "socket", "tcp 127.0.0.1:1", "scope", "loopback")},
 		{"INS-DYN-001", mk(P, "dynamic.command", "command", "eval"), mk(P, "dynamic.command", "command", "bash", "input_source", "download")},
+		{"INS-PRIV-003", mk(P, "access.rules", "path", "~/.ssh/authorized_keys"), mk(P, "file.write", "path", "/etc/ssh/ssh_config")},
 		{"INS-DYN-002", mk(P, "dynamic.command", "command", "bash", "input_source", "download"), mk(P, "dynamic.command", "command", "eval")},
 		{"INS-DYN-003", unresolved, mk(P, "file.write", "path", "/x")},
 		{"INS-DL-001", mk(P, "net.download", "url", "https://e.test"), mk(P, "process.invoke", "command", "curlie")},
