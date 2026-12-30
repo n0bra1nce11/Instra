@@ -12,10 +12,15 @@ import (
 // word is a shell word after conservative resolution. Unresolved words keep
 // their source text for display and must never be used for matching.
 type word struct {
-	text  string
-	cert  evidence.Certainty
-	node  *syntax.Word
-	under bool // stands for anything beneath text (find ... {})
+	text    string
+	cert    evidence.Certainty
+	node    *syntax.Word
+	under   bool // stands for anything beneath text (find ... {})
+	tilde   bool // text starts with a symbolic home directory
+	multi   bool // may expand to several words, or to none
+	glob    bool // may expand to several file names
+	clipped bool // only the start of a longer text is kept
+	unsure  bool // follows an option that is not known, so it may be its value
 }
 
 func (a word) resolved() bool { return a.cert != evidence.Unresolved }
@@ -23,6 +28,7 @@ func (a word) resolved() bool { return a.cert != evidence.Unresolved }
 type variable struct {
 	value string
 	from  uint // usable only after this offset
+	tilde bool
 }
 
 const noPoison = ^uint(0)
@@ -41,18 +47,25 @@ func (u *unit) gather(w *walker) {
 	u.firstWrite, u.poisonFrom = map[string]uint{}, noPoison
 	var stack []syntax.Node
 	for _, s := range u.stmts {
-		if w.stop() {
-			return
-		}
 		syntax.Walk(s, func(n syntax.Node) bool {
 			if n == nil {
 				stack = stack[:len(stack)-1]
 				return true
 			}
+			if w.stop() {
+				return false
+			}
 			stack = append(stack, n)
 			u.note(n, stack)
 			return true
 		})
+	}
+	for _, v := range u.secrets {
+		w.secret(v)
+	}
+	u.followCalls(w)
+	if w.stop() {
+		return // facts about variables would be incomplete
 	}
 	for _, s := range u.stmts {
 		if s.Background || s.Negated {
@@ -75,16 +88,19 @@ func (u *unit) gather(w *walker) {
 			}
 			w.unit = u
 			if v := w.resolveQuoted(a.Value); v.resolved() && len(v.text) <= maxValue {
-				u.vars[a.Name.Value] = variable{v.text, a.End().Offset()}
+				if sensitiveName(a.Name.Value) && !locates(a.Name.Value, v.text) {
+					continue // show the name of the variable, never its value
+				}
+				u.vars[a.Name.Value] = variable{v.text, a.End().Offset(), v.tilde}
 			}
 		}
 	}
 	// Reads of variables this unit never writes come from the environment.
 	for _, s := range u.stmts {
-		if w.stop() {
-			return
-		}
 		syntax.Walk(s, func(n syntax.Node) bool {
+			if w.stop() {
+				return false
+			}
 			if p, ok := n.(*syntax.ParamExp); ok && p.Param != nil && p.Dollar.IsValid() {
 				name := p.Param.Value
 				if name != "" && (name[0] == '_' || isLetter(name[0])) && (u.writes[name] == 0 || p.Pos().Offset() < u.firstWrite[name]) && !shellVariable[name] {
@@ -139,7 +155,12 @@ func arithName(x syntax.ArithmExpr) string {
 
 func (u *unit) note(n syntax.Node, stack []syntax.Node) {
 	switch x := n.(type) {
+	case *syntax.FuncDecl:
+		if x.Name != nil {
+			u.decls = append(u.decls, x)
+		}
 	case *syntax.Assign:
+		u.noteAssignment(x)
 		if x.Name != nil && !x.Naked {
 			if _, ok := u.firstWrite[x.Name.Value]; !ok {
 				u.firstWrite[x.Name.Value] = x.End().Offset()
@@ -204,17 +225,7 @@ func (u *unit) noteCall(c *syntax.CallExpr, stack []syntax.Node) {
 	}
 	switch cmd := name(); cmd {
 	case "cd", "pushd", "popd", "eval", "source", ".":
-		for i := len(stack) - 1; i >= 0; i-- {
-			switch stack[i].(type) {
-			case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst:
-				i = -1
-				continue
-			}
-			if i < 0 || u.cdNodes[stack[i]] {
-				break
-			}
-			u.cdNodes[stack[i]] = true
-		}
+		u.markCD(stack)
 		if cmd == "eval" || cmd == "source" || cmd == "." {
 			u.poison(stack) // it can change any variable
 		}
@@ -240,6 +251,67 @@ func (u *unit) noteCall(c *syntax.CallExpr, stack []syntax.Node) {
 			if strings.Contains(u.text(a.Pos(), a.End()), "=") {
 				u.poison(stack)
 			}
+		}
+	}
+}
+
+// markCD notes that the nodes enclosing a command may change the directory.
+func (u *unit) markCD(stack []syntax.Node) (changed bool) {
+	for i := len(stack) - 1; i >= 0; i-- {
+		switch stack[i].(type) {
+		case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst:
+			return changed
+		}
+		if u.cdNodes[stack[i]] {
+			return changed
+		}
+		u.cdNodes[stack[i]] = true
+		changed = true
+	}
+	return changed
+}
+
+// followCalls extends cdNodes to calls of functions that change the directory,
+// wherever those are defined, and makes all functions known in advance.
+func (u *unit) followCalls(w *walker) {
+	for pass := 0; ; pass++ {
+		changes := false
+		for _, d := range u.decls {
+			fn := w.funcs[d.Name.Value]
+			if fn == nil {
+				fn = &function{}
+				w.funcs[d.Name.Value] = fn
+			}
+			if u.cdNodes[d] || pass > 16 {
+				fn.cd = true
+			}
+			changes = changes || fn.cd
+		}
+		if !changes || pass > 17 {
+			return
+		}
+		again := false
+		var stack []syntax.Node
+		for _, s := range u.stmts {
+			syntax.Walk(s, func(n syntax.Node) bool {
+				if n == nil {
+					stack = stack[:len(stack)-1]
+					return true
+				}
+				if w.stop() {
+					return false
+				}
+				stack = append(stack, n)
+				if c, ok := n.(*syntax.CallExpr); ok && len(c.Args) > 0 {
+					if fn := w.funcs[plain(c.Args[0])]; fn != nil && fn.cd && u.markCD(stack) {
+						again = true
+					}
+				}
+				return true
+			})
+		}
+		if !again {
+			return
 		}
 	}
 }
@@ -275,7 +347,11 @@ type resolver struct {
 	b        strings.Builder
 	cert     evidence.Certainty
 	noSplit  bool // assignment values are not split or globbed
+	keepHome bool // leave $HOME as written
 	resolved bool
+	tilde    bool
+	multi    bool
+	glob     bool
 }
 
 func (w *walker) resolve(n *syntax.Word) word       { return w.resolveWord(n, false) }
@@ -285,15 +361,23 @@ func (w *walker) resolveWord(n *syntax.Word, noSplit bool) word {
 	r := resolver{w: w, cert: evidence.Explicit, noSplit: noSplit, resolved: true}
 	for i, p := range n.Parts {
 		r.part(p, i == 0, false)
+		if l, ok := p.(*syntax.Lit); ok && i == 0 && l.Value == "~" && len(n.Parts) > 1 {
+			if next, ok := n.Parts[1].(*syntax.Lit); !ok || !strings.HasPrefix(next.Value, "/") {
+				r.resolved = false // ~$user and ~"name" are not the own home
+			}
+		}
 		if r.b.Len() > maxValue {
 			r.resolved = false
 			break
 		}
 	}
+	out := word{text: r.b.String(), cert: r.cert, node: n, tilde: r.tilde, multi: r.multi && !noSplit, glob: r.glob}
 	if !r.resolved {
-		return word{text: sanitize.Clip(r.b.String(), maxValue), cert: evidence.Unresolved, node: n}
+		out.clipped = len(out.text) > maxValue
+		out.text, out.cert = sanitize.Clip(out.text, maxValue), evidence.Unresolved
 	}
-	return word{text: r.b.String(), cert: r.cert, node: n}
+	w.spend(len(out.text))
+	return out
 }
 
 func (r *resolver) fail(n syntax.Node) {
@@ -310,11 +394,16 @@ func (r *resolver) part(p syntax.WordPart, first, quoted bool) {
 			return
 		}
 		v := p.Value
-		if first && strings.HasPrefix(v, "~") && v != "~" && !strings.HasPrefix(v, "~/") {
-			r.resolved = false // another user's home
+		if first && strings.HasPrefix(v, "~") {
+			if v != "~" && !strings.HasPrefix(v, "~/") {
+				r.resolved = false // another user's home
+			} else {
+				r.home(p, false)
+				v = v[1:]
+			}
 		}
 		if !r.noSplit && globbed(v) {
-			r.resolved = false
+			r.resolved, r.glob = false, true
 		}
 		r.b.WriteString(unescape(v, false))
 	case *syntax.SglQuoted:
@@ -332,6 +421,9 @@ func (r *resolver) part(p syntax.WordPart, first, quoted bool) {
 		}
 	case *syntax.ParamExp:
 		r.param(p, quoted)
+	case *syntax.CmdSubst:
+		r.multi = r.multi || !quoted
+		r.fail(p)
 	default:
 		r.fail(p)
 	}
@@ -341,27 +433,66 @@ func (r *resolver) param(p *syntax.ParamExp, quoted bool) {
 	u := r.w.unit
 	simple := p.Param != nil && !p.Excl && !p.Length && !p.Width && !p.IsSet && p.Index == nil && p.Slice == nil &&
 		p.Repl == nil && p.Names == 0 && p.Exp == nil && p.Flags == nil && len(p.Modifiers) == 0
-	if simple && p.Param.Value == "HOME" && u.writes["HOME"] == 0 && r.b.Len() == 0 {
-		r.b.WriteString("~") // kept symbolic; never expanded
-		if r.cert == evidence.Explicit {
-			r.cert = evidence.Inferred
-		}
+	if simple && p.Param.Value == "HOME" && !r.keepHome && r.b.Len() == 0 && r.home(p, true) {
 		return
 	}
-	if !simple || p.Pos().Offset() >= u.poisonFrom || u.poisonFrom != noPoison && r.w.inFunc > 0 {
-		r.fail(p)
-		return
+	name := ""
+	if p.Param != nil {
+		name = p.Param.Value
 	}
-	v, ok := u.vars[p.Param.Value]
+	all := name == "@" || p.Index != nil && strings.Contains(u.text(p.Pos(), p.End()), "[@]")
+	if !quoted || all {
+		r.multi = true
+	}
+	v, ok := variable{}, false
+	if simple {
+		v, ok = r.w.lookup(name, p.Pos().Offset())
+	}
 	unsplit := quoted || r.noSplit || !u.ifs && !strings.ContainsAny(v.value, " \t\n*?[")
-	if !ok || p.Pos().Offset() < v.from || !unsplit {
+	if !ok || !unsplit || v.tilde && r.b.Len() > 0 {
 		r.fail(p)
 		return
 	}
+	r.multi = r.multi && v.value == ""
+	r.tilde = r.tilde || v.tilde
 	r.b.WriteString(v.value)
-	if r.cert == evidence.Explicit {
-		r.cert = evidence.Inferred
+	r.cert = weaker(r.cert, evidence.Inferred)
+}
+
+// lookup returns a variable whose value is certain at an offset.
+func (w *walker) lookup(name string, at uint) (variable, bool) {
+	u := w.unit
+	if u.frozen || at >= u.poisonFrom || u.poisonFrom != noPoison && w.inFunc > 0 {
+		return variable{}, false
 	}
+	v, ok := u.vars[name]
+	return v, ok && at >= v.from
+}
+
+// home writes the home directory: symbolic and never expanded, unless the
+// script sets HOME. It reports whether anything was written.
+func (r *resolver) home(n syntax.Node, viaVariable bool) bool {
+	u := r.w.unit
+	if u.writes["HOME"] == 0 && !u.foreignHome {
+		r.tilde = true
+		r.b.WriteString("~")
+		if viaVariable {
+			r.cert = weaker(r.cert, evidence.Inferred)
+		}
+		return true
+	}
+	if v, ok := r.w.lookup("HOME", n.Pos().Offset()); ok && !u.foreignHome {
+		r.tilde = v.tilde
+		r.b.WriteString(v.value)
+		r.cert = weaker(r.cert, evidence.Inferred)
+		return true
+	}
+	if !viaVariable {
+		r.resolved = false
+		r.b.WriteString("~")
+		return true
+	}
+	return false
 }
 
 // globbed reports unescaped glob or brace syntax in an unquoted literal.

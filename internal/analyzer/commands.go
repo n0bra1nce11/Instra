@@ -1,6 +1,8 @@
 package analyzer
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"path"
 	"slices"
@@ -39,10 +41,17 @@ var about = map[string][2]string{
 
 // emit records one predicted operation for the current command.
 func (w *walker) emit(category, kind, value string, cert evidence.Certainty, sc scope, extra attrs) int {
-	conf := map[evidence.Certainty]evidence.Confidence{
-		evidence.Explicit: evidence.High, evidence.Inferred: evidence.Medium, evidence.Unresolved: evidence.Low}[cert]
 	at := attrs{}
 	maps.Copy(at, extra)
+	if foreign := sc.root != nil && kind != "path" && kind != "relative_path" && kind != "url" && kind != "command"; foreign {
+		cert = evidence.Unresolved
+		at["root"] = clean(sc.root.value)
+		if at["manager"] == "system" || at["manager"] == "user" {
+			at["manager"] = "other system"
+		}
+	}
+	conf := map[evidence.Certainty]evidence.Confidence{
+		evidence.Explicit: evidence.High, evidence.Inferred: evidence.Medium, evidence.Unresolved: evidence.Low}[cert]
 	for k, v := range at {
 		if v == "" {
 			delete(at, k)
@@ -64,11 +73,13 @@ func (w *walker) emit(category, kind, value string, cert evidence.Certainty, sc 
 		at["background"] = "true"
 	}
 	var limits []string
-	if cert == evidence.Unresolved {
+	if at["root"] != "" {
+		limits = append(limits, "This applies to another root directory or system, not to the one the script runs on.")
+	} else if cert == evidence.Unresolved {
 		limits = append(limits, "The target depends on run-time values and could not be determined.")
 	}
 	if cert == evidence.Inferred {
-		limits = append(limits, "The target was derived from earlier literal values in the script, or from the home directory.")
+		limits = append(limits, "The target was derived from other parts of the script, or from the home directory.")
 	}
 	if kind == "relative_path" {
 		limits = append(limits, "The path is relative and the working directory is not known.")
@@ -95,18 +106,20 @@ type target struct {
 	kind, value string // value is escaped and redacted
 	raw         string // unescaped, for name checks
 	cert        evidence.Certainty
-	slash       bool
 	under       bool
+	foreign     bool // below another root directory
 }
 
-func (w *walker) path(a word) target {
-	t := target{kind: "path", raw: a.text, cert: a.cert, under: a.under, slash: strings.HasSuffix(a.text, "/")}
+func (w *walker) path(a word, sc scope) target {
+	t := target{kind: "path", raw: a.text, cert: a.cert, under: a.under}
 	switch {
 	case !a.resolved():
 	case strings.HasPrefix(a.text, "/"):
 		t.raw = path.Clean(a.text)
-	case a.text == "~" || strings.HasPrefix(a.text, "~/"):
+	case a.tilde:
 		t.raw = homeJoin(a.text[1:])
+	case sc.root != nil: // a new root starts at its top directory
+		t.raw = path.Join("/", a.text)
 	case w.dir.known:
 		t.cert = evidence.Inferred
 		if strings.HasPrefix(w.dir.dir, "~") {
@@ -116,6 +129,21 @@ func (w *walker) path(a word) target {
 		}
 	default:
 		t.kind = "relative_path"
+		if strings.HasPrefix(a.text, "~") {
+			t.raw = "./" + a.text // a file name, not a home directory
+		}
+	}
+	if r := sc.root; r != nil {
+		t.foreign = true
+		switch {
+		case r.cert == evidence.Unresolved || r.kind != "path" || t.cert == evidence.Unresolved || strings.HasPrefix(t.raw, "~"):
+			t.cert = evidence.Unresolved
+			if strings.HasPrefix(t.raw, "/") {
+				t.raw = strings.TrimSuffix(r.raw, "/") + t.raw
+			}
+		default:
+			t.raw, t.cert = path.Join(r.raw, t.raw), evidence.Inferred
+		}
 	}
 	if t.cert == evidence.Unresolved {
 		t.value = clean(t.raw) // source text, not a path
@@ -146,18 +174,19 @@ func recursive(on bool) string {
 	return ""
 }
 
-func (w *walker) onPath(category string, a word, sc scope, extra attrs) {
-	t := w.path(a)
+func (w *walker) onPath(category string, a word, sc scope, extra attrs) int {
+	t := w.path(a, sc)
 	if t.under {
 		extra = maps.Clone(extra)
 		extra["recursive"] = "true"
 	}
-	w.emit(category, t.kind, t.value, t.cert, sc, extra)
+	return w.emit(category, t.kind, t.value, t.cert, sc, extra)
 }
 
 func (w *walker) write(a word, sc scope, extra attrs) {
-	t := w.path(a)
+	t := w.path(a, sc)
 	if t.resolvedIgnored() {
+		w.known = true
 		return
 	}
 	if t.under {
@@ -169,27 +198,53 @@ func (w *walker) write(a word, sc scope, extra attrs) {
 		return
 	}
 	w.emit("file.write", t.kind, t.value, t.cert, sc, extra)
-	raw, effect := strings.Trim(t.raw, `"'`), extra["effect"]
-	if pathinfo.IsStartupFile(raw) {
-		w.emit("shell.startup", t.kind, t.value, t.cert, sc, attrs{"effect": effect})
+	if !t.foreign {
+		w.implied(t, sc, extra)
 	}
-	if pathinfo.IsRepoFile(raw) {
-		w.emit("repo.change", t.kind, t.value, t.cert, sc, attrs{"effect": effect})
-	}
-	if strings.HasPrefix(raw, "/etc/cron") || strings.HasPrefix(raw, "/var/spool/cron") {
-		w.emit("schedule.register", t.kind, t.value, t.cert, sc, attrs{"effect": effect})
-	}
-	if strings.Contains(raw, "/systemd/") || strings.HasPrefix(raw, "/etc/init.d/") {
-		base := clean(path.Base(raw))
-		if strings.HasPrefix(raw, "/etc/init.d/") {
-			base += ".service"
-		}
-		if pathinfo.HasUnitSuffix(base) && t.cert != evidence.Unresolved {
-			w.emit("service.register", "unit", base, t.cert, sc, attrs{"effect": effect, "action": "write unit file", "manager": pathinfo.UnitManager(raw)})
-			if strings.HasSuffix(base, ".timer") {
-				w.emit("schedule.register", "unit", base, t.cert, sc, attrs{"effect": effect, "manager": pathinfo.UnitManager(raw)})
+}
+
+// startupDirs hold startup files directly, so a file copied there takes effect.
+var startupDirs = set("~", "/root", "/etc/skel", "/etc", "/etc/zsh", "/etc/profile.d", "~/.config/fish/conf.d")
+
+// implied reports what writing t means besides the file itself. If t may be a
+// directory that receives a file, the file in it is judged instead.
+func (w *walker) implied(t target, sc scope, extra attrs) {
+	raw := strings.Trim(t.raw, `"'`)
+	list := pathinfo.Categories(raw)
+	if name := extra["child"]; name != "" && len(list) == 0 && !strings.HasPrefix(raw, "/etc/init.d/") {
+		joined := strings.TrimSuffix(raw, "/") + "/" + name
+		if list = pathinfo.Categories(joined); len(list) > 0 || strings.HasPrefix(joined, "/etc/init.d/") {
+			if slices.Contains(list, "shell.startup") && !startupDirs[raw] {
+				return // a copy of a startup file somewhere else
 			}
+			raw = joined
+			if t.kind == "path" && t.cert != evidence.Unresolved {
+				v, _ := sanitize.Path(joined)
+				t.value, t.cert = sanitize.Clip(v, 4096), evidence.Inferred
+			}
+			sc.lowConf = "The destination is taken to be an existing directory."
 		}
+	}
+	effect := extra["effect"]
+	for _, c := range list {
+		if c != "service.register" && (c != "schedule.register" || pathinfo.UnitName(raw) == "") {
+			w.emit(c, t.kind, t.value, t.cert, sc, attrs{"effect": effect})
+		}
+	}
+	unit := pathinfo.UnitName(raw)
+	if n, ok := strings.CutPrefix(raw, "/etc/init.d/"); ok && n != "" && !strings.Contains(n, "/") {
+		unit = n + ".service"
+	}
+	if unit == "" || t.cert == evidence.Unresolved {
+		return
+	}
+	if e := pathinfo.UnitEffect(raw); e != "" && e != "create" {
+		effect = e
+	}
+	at := attrs{"effect": effect, "action": "write unit file", "manager": pathinfo.UnitManager(raw)}
+	w.emit("service.register", "unit", clean(unit), t.cert, sc, at)
+	if strings.HasSuffix(unit, ".timer") {
+		w.emit("schedule.register", "unit", clean(unit), t.cert, sc, attrs{"effect": effect, "manager": at["manager"]})
 	}
 }
 
@@ -206,7 +261,9 @@ func (w *walker) redirect(r *syntax.Redirect, sc scope) {
 		w.scan(r.Word, sc)
 	}
 	if r.Hdoc != nil {
-		w.scan(r.Hdoc, sc)
+		if r.Word.Lit() != "" { // with a quoted delimiter nothing is expanded
+			w.scan(r.Hdoc, sc)
+		}
 		return
 	}
 	effect := "create"
@@ -227,26 +284,39 @@ func (w *walker) redirect(r *syntax.Redirect, sc scope) {
 var standardDirs = set("/bin", "/usr/bin", "/sbin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin")
 
 // quiet lists builtins and utilities that do not change the system by
-// themselves. Redirections on them are still reported.
+// themselves, whatever their arguments. Redirections on them are still
+// reported. Tools that can write files or run commands do not belong here.
 var quiet = set("echo", "printf", "test", "[", "true", "false", ":", "pwd", "exit", "return", "shift", "set", "shopt", "local", "declare",
-	"typeset", "export", "readonly", "unset", "read", "mapfile", "readarray", "getopts", "break", "continue", "wait", "jobs", "type", "hash", "which",
-	"whereis", "umask", "ulimit", "grep", "egrep", "fgrep", "awk", "gawk", "mawk", "cut", "tr", "head", "tail", "cat", "tac", "ls", "sort", "uniq",
-	"wc", "seq", "basename", "dirname", "readlink", "realpath", "stat", "file", "id", "whoami", "groups", "uname", "hostname", "date", "sleep", "expr",
-	"tput", "clear", "column", "fold", "fmt", "nl", "paste", "join", "comm", "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum",
-	"base64", "xxd", "od", "hexdump", "jq", "less", "more", "man", "df", "du", "free", "ps", "pgrep", "lsb_release", "getent", "arch", "nproc", "locale",
-	"let", "times", "logname", "tty", "yes", "getconf", "ldd", "lscpu", "lsblk", "lsmod", "logger", "dpkg-query", "apt-cache", "apt-config", "env", "printenv",
-	"alias", "unalias", "history", "fc", "bind", "complete", "compgen", "disown", "fg", "bg", "help", "caller", "enable", "logout", "suspend", "sync")
+	"typeset", "export", "readonly", "unset", "read", "getopts", "break", "continue", "wait", "jobs", "type", "which",
+	"whereis", "umask", "ulimit", "grep", "egrep", "fgrep", "cut", "tr", "head", "tail", "cat", "tac", "ls",
+	"wc", "seq", "basename", "dirname", "readlink", "realpath", "stat", "id", "whoami", "groups", "uname", "sleep", "expr",
+	"tput", "clear", "column", "fold", "fmt", "nl", "paste", "join", "comm", "diff", "cmp", "md5sum", "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum",
+	"shasum", "b2sum", "cksum", "sum", "base64", "od", "hexdump", "jq", "less", "more", "man", "df", "du", "free", "ps", "pgrep", "lsb_release", "getent", "arch", "nproc", "locale",
+	"let", "times", "logname", "tty", "yes", "getconf", "lscpu", "lsblk", "lsmod", "logger", "dpkg-query", "apt-cache", "apt-config", "printenv",
+	"unalias", "disown", "fg", "bg", "help", "caller", "logout", "suspend", "sync", "rev", "who", "uptime", "zcat", "bzcat", "xzcat", "dirs")
 
 // command classifies one simple command. from is the index of the first
-// evidence item produced by its own arguments.
+// evidence item produced by its own arguments. Every command either is known
+// to change nothing or leaves evidence.
 func (w *walker) command(args []word, sc scope, from int) {
-	if len(args) == 0 || w.stop() {
+	if len(args) == 0 {
+		w.known = true
+		return
+	}
+	if w.stop() {
+		return
+	}
+	if w.commands++; w.commands > w.opts.MaxCommands {
+		w.limit(fmt.Sprintf("%d commands", w.opts.MaxCommands))
 		return
 	}
 	name := args[0].text
 	if !args[0].resolved() {
-		i := w.emit("dynamic.command", "command", clean(name), evidence.Unresolved, sc, nil)
+		i := w.dynamic(clean(name), sc, nil)
 		w.linkDownloads(i, from, len(w.ev)-1)
+		if args[0].node != nil {
+			w.linkVariables(i, args[0].node)
+		}
 		if lower := strings.ToLower(name); len(args) > 1 && (strings.Contains(lower, "sudo") || strings.Contains(lower, "root")) && sc.wrappers < maxWrapperDepth {
 			sc.wrappers++
 			sc.lowConf = "The command prefix is a variable that appears to hold a privilege wrapper."
@@ -255,35 +325,72 @@ func (w *walker) command(args []word, sc scope, from int) {
 		return
 	}
 	if sc.wrappers > maxWrapperDepth {
-		w.emit("dynamic.command", "command", "deeply nested wrappers", evidence.Unresolved, sc, nil)
+		w.dynamic("deeply nested wrappers", sc, nil)
 		return
 	}
-	if d := path.Dir(name); standardDirs[d] {
-		name = path.Base(name)
-	}
-	if changesDir, defined := w.funcs[name]; defined {
-		if changesDir {
+	w.known = false
+	if fn := w.funcs[name]; fn != nil && (fn.defined || w.inFunc > 0) {
+		if fn.cd {
 			w.dir = cwd{}
 		}
-		if handlers[name] == nil && wrappers[name] == nil {
+		if sc.in != nil && sc.in.fn == nil && len(w.calls) < 1000 {
+			w.calls = append(w.calls, inputCall{fn, sc.in})
+		}
+		if tool(name) == "" {
+			w.known = true
 			return // the function body is analysed where it is defined
 		}
 		sc.lowConf = "The script defines a function with this name, which may be what runs."
 	}
-	if f := wrappers[name]; f != nil {
-		sc.wrappers++
-		f(w, name, args[1:], sc, from)
+	if d := path.Dir(name); standardDirs[d] {
+		name = path.Base(name)
+	}
+	w.noteLetters(name, args[1:])
+	before := len(w.ev)
+	if script, ok := strings.CutPrefix(name, "/etc/init.d/"); ok && len(args) > 1 {
+		w.serviceAction(word{text: script, cert: args[0].cert}, args[1], sc)
+	} else {
+		w.run(name, args[1:], sc, from)
+	}
+	if len(w.ev) > before || w.known || w.truncated {
 		return
 	}
-	if f := handlers[name]; f != nil {
-		f(w, name, args[1:], sc)
+	if len(args) == 2 && (args[1].text == "--help" || args[1].text == "--version") {
+		w.known = true
 		return
 	}
-	if quiet[name] {
-		return
-	}
-	w.invoke(name, args[1:], sc)
+	w.emit("process.invoke", "command", clean(name), evidence.Explicit, sc, attrs{"unclassified": "true"})
 }
+
+// tool returns the name under which a command is classified, or "".
+func tool(name string) string {
+	if wrappers[name] != nil || handlers[name] != nil {
+		return name
+	}
+	if base := strings.TrimRight(name, "0123456789."); base != name {
+		if _, ok := interpreters[base]; ok {
+			return base
+		}
+	}
+	return ""
+}
+
+func (w *walker) run(name string, args []word, sc scope, from int) {
+	switch t := tool(name); {
+	case wrappers[t] != nil:
+		sc.wrappers++
+		wrappers[t](w, name, args, sc, from)
+	case handlers[t] != nil:
+		handlers[t](w, name, args, sc)
+	case quiet[name]:
+		w.known = true
+	default:
+		w.invoke(name, args, sc)
+	}
+}
+
+// handle runs the handler of another tool on behalf of the current command.
+func (w *walker) handle(name string, args []word, sc scope) { handlers[name](w, name, args, sc) }
 
 func (w *walker) invoke(name string, args []word, sc scope) {
 	at := attrs{}
@@ -295,38 +402,39 @@ func (w *walker) invoke(name string, args []word, sc scope) {
 	w.emit("process.invoke", "command", clean(name), evidence.Explicit, sc, at)
 }
 
-func (w *walker) linkDownloads(i, from, to int) {
-	for j := from; j < to && j < len(w.ev); j++ {
-		if w.ev[j].Category == "net.download" && i >= 0 {
-			w.link(i, j)
-			w.ev[i].Attributes["input_source"] = "download"
-		}
-	}
-}
-
 // runText analyses a command string given to eval or sh -c. Text that is not
-// certain is reported as dynamic instead.
-func (w *walker) runText(label string, a word, sc scope, from int) {
+// certain is reported as dynamic instead; the index of that evidence is
+// returned, or -1.
+func (w *walker) runText(label string, a word, sc scope, from int) int {
 	if !a.resolved() || sc.strings >= maxStringDepth {
-		i := w.emit("dynamic.command", "command", label, evidence.Unresolved, sc, nil)
+		i := w.dynamic(label, sc, nil)
 		w.linkDownloads(i, from, len(w.ev)-1)
-		return
+		if a.node != nil {
+			w.linkVariables(i, a.node)
+		}
+		return i
 	}
 	line := w.line(w.cur)
 	if a.node != nil {
 		line = w.line(a.node)
 	}
-	w.runSource(label, a.text, line, sc)
+	w.runSource(label, a.text, line, sc, false)
+	return -1
 }
 
-func (w *walker) runSource(label, src string, line int, sc scope) {
-	u := &unit{src: []byte(src), variant: w.unit.variant, lineBase: line - 1}
-	if err := u.parse(w.ctx); err != nil {
-		w.emit("dynamic.command", "command", label, evidence.Unresolved, sc, attrs{"reason": "the command text could not be parsed"})
+// runSource analyses shell source that is part of the script. frozen means
+// that the variables in it were already expanded outside.
+func (w *walker) runSource(label, src string, line int, sc scope, frozen bool) {
+	u := &unit{src: []byte(src), variant: w.unit.variant, lineBase: line - 1, frozen: frozen,
+		foreignHome: w.unit.foreignHome || sc.otherHome || w.unit.writes["HOME"] > 0}
+	if err := u.parse(w.ctx, w.deadline); errors.Is(err, errBudget) {
+		w.outOfTime()
+	} else if err != nil {
+		w.dynamic(label, sc, attrs{"reason": "the command text could not be parsed"})
 	}
 	sc.strings++
-	sc.piped, sc.hdoc = false, nil
 	w.runUnit(u, sc, w.dir)
+	w.known = true
 }
 
 // Describe returns the standard explanation and relevance for a category.

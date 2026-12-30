@@ -215,7 +215,7 @@ rules:
     recommendation: Read the surrounding code and find out where the values come from.
     false_positives: Often used harmlessly to choose between sudo and direct execution.
   - id: INS-DYN-002
-    version: 1
+    version: 2
     title: Downloaded code runs without being saved first
     category: dynamic-behaviour
     level: review
@@ -224,7 +224,7 @@ rules:
       all:
         - {field: category, equals: dynamic.command}
         - {field: attr.input_source, equals: download}
-    explanation: The script passes a download straight to a shell. The downloaded code was not part of this analysis and can differ on every run.
+    explanation: The script passes a download straight to a shell or another interpreter. The downloaded code was not part of this analysis and can differ on every run.
     recommendation: Download that script separately, inspect it, and run the copy you inspected.
     false_positives: A common installation method, which does not by itself indicate harm.
   - id: INS-DYN-003

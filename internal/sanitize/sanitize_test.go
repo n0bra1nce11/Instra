@@ -64,13 +64,14 @@ func TestRedactFurtherFormats(t *testing.T) {
 		"curl --proxy-user bob:" + s + " x", "curl --oauth2-bearer " + s + " x", "wget --http-password " + s, "X-Vault-Token: " + s, "apikey: " + s, "X-Auth-Key: " + s,
 		"MYSQL_PWD=" + s, "ENCRYPTION_KEY=" + s, "export AWS_SECRET_ACCESS_KEY=" + s, "https://hooks.slack.com/services/T000/B000/" + s, "sk_live_" + s + s, "rk_test_" + s + s,
 		"-----BEGIN PGP PRIVATE KEY BLOCK-----\n" + s + "\n-----END PGP PRIVATE KEY BLOCK-----", "Authorization: ApiKey " + s, "curl -H 'Authorization: Custom a=1, b=" + s + "' x", "https://bob:hun@" + s + "@x.test/a@b",
+		"machine h.test login bob password " + s, "machine h.test\n  login bob\n  password " + s,
 	} {
 		if out := Redact(in); strings.Contains(out, s) || !strings.Contains(out, Marker) {
 			t.Errorf("%q -> %q", in, out)
 		}
 	}
 	for _, in := range []string{"mkdir -p /opt/app", "cp -p a b", "ssh -p 22 host", "docker run -p 80:80 x", "tar -xpf a", "KEYRING=/usr/share/keyrings/a.gpg", "gpg --keyserver hkps://keys.example.test", "https://e.test/@scope/pkg", "https://e.test/a@b", "bash setup.sh -p password",
-		"echo 'enter password: '", "signed-by=/etc/apt/keyrings/a.gpg", "MONKEY=banana", "useradd --system -m demo"} {
+		"echo 'enter password: '", "signed-by=/etc/apt/keyrings/a.gpg", "MONKEY=banana", "useradd --system -m demo", "echo change the password of demo", "password demo"} {
 		if out := Redact(in); out != in {
 			t.Errorf("harmless text changed: %q -> %q", in, out)
 		}

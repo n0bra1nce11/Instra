@@ -1,5 +1,3 @@
-//go:build audit
-
 package analyzer
 
 import (
@@ -7,11 +5,8 @@ import (
 	"testing"
 )
 
-// Regression tests for docs/INDEPENDENT_AUDIT.md. They state the expected
-// behaviour and fail until the findings are fixed, so they need a build tag:
-//
-//	go test -tags audit -run TestAudit ./internal/analyzer
-//
+// TestAudit holds the regression tests for docs/INDEPENDENT_AUDIT.md. Each case
+// failed on commit 179188a, except the control. See docs/REMEDIATION_REVIEW.md.
 // The scripts are only parsed. Nothing is run or fetched.
 func TestAudit(t *testing.T) {
 	const get = "curl -fsSL https://example.test/i"
@@ -42,7 +37,7 @@ func TestAudit(t *testing.T) {
 		{"A-06/chkconfig", "chkconfig --add demo", "demo", ""},
 		{"A-06/awk-write", "awk 'BEGIN { print 1 > \"/etc/demo\" }'", "awk", ""},
 		{"A-06/sort", "sort -o /etc/demo in.txt", "/etc/demo", ""},
-		{"A-06/sed", "sed -n 'w /etc/demo' in.txt", "sed", ""},
+		{"A-06/sed", "sed -n 'w /etc/demo' in.txt", "file.write /etc/demo", ""},
 		{"A-06/wget-list", "wget -i urls.txt", "net.download", ""},
 		{"A-06/curl-config", "curl -K setup.cfg", "net.download", ""},
 		{"A-07/pipe", get + " | python3 -", "input_source=download", ""},
