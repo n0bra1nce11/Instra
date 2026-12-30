@@ -1261,7 +1261,7 @@ func chown(w *walker, name string, args []word, sc scope) {
 
 func (w *walker) unitOp(a word, sc scope, at attrs) {
 	name := path.Base(a.text)
-	if a.resolved() && !pathinfo.HasUnitSuffix(name) {
+	if (a.resolved() || at["effect"] == "unknown" && !strings.Contains(name, "$")) && !pathinfo.HasUnitSuffix(name) {
 		name += ".service"
 	}
 	w.emit("service.register", "unit", clean(name), a.cert, sc, at)
