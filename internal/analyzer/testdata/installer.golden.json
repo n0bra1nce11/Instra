@@ -5,6 +5,20 @@
   "lines": 34,
   "statements": 19,
   "truncated": false,
+  "coverage": {
+    "commands": 34,
+    "recognized": 26,
+    "unresolved": 1,
+    "external": 0,
+    "unclassified": 0,
+    "dynamic": 2,
+    "sourced": 0,
+    "complete": false,
+    "reasons": [
+      "2 commands are only known at run time",
+      "1 operation has a target that is not known"
+    ]
+  },
   "limitations": [
     "Static analysis predicts possible behaviour. It does not show what ran, and scripts can hide behaviour from it.",
     "Read-only text utilities and shell builtins are not reported individually."
@@ -33,7 +47,7 @@
       "relevance": "Commands run this way can change any part of the system."
     },
     {
-      "id": "ev-763c761c0cea29a0",
+      "id": "ev-6e143dd6549a318d",
       "class": "PREDICTED",
       "category": "dir.create",
       "source": {
@@ -54,7 +68,7 @@
       "explanation": "Could create this directory.",
       "relevance": "Shows where the software would place files.",
       "limitations": [
-        "The target was derived from earlier literal values in the script, or from the home directory."
+        "The target was derived from other parts of the script, or from the home directory."
       ],
       "attributes": {
         "effect": "create",
@@ -138,7 +152,7 @@
       "relevance": "Commands run this way can change any part of the system."
     },
     {
-      "id": "ev-1323888f2d053da9",
+      "id": "ev-2ef666db1041905b",
       "class": "PREDICTED",
       "category": "file.write",
       "source": {
@@ -159,7 +173,7 @@
       "explanation": "Could create or modify this path.",
       "relevance": "Shows which parts of the system the installer would change.",
       "limitations": [
-        "The target was derived from earlier literal values in the script, or from the home directory."
+        "The target was derived from other parts of the script, or from the home directory."
       ],
       "attributes": {
         "child": "demo",
@@ -643,7 +657,7 @@
       "relevance": "Commands run this way can change any part of the system."
     },
     {
-      "id": "ev-1d2058c1bf131dc3",
+      "id": "ev-4ff69cffcecbe1db",
       "class": "PREDICTED",
       "category": "owner.change",
       "source": {
@@ -664,7 +678,7 @@
       "explanation": "Could change file ownership.",
       "relevance": "Ownership decides who can modify the files later.",
       "limitations": [
-        "The target was derived from earlier literal values in the script, or from the home directory."
+        "The target was derived from other parts of the script, or from the home directory."
       ],
       "attributes": {
         "effect": "owner",

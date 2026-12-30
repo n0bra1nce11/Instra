@@ -144,10 +144,9 @@ var processCall = regexp.MustCompile(`\b(os\.StartProcess|syscall\.(Exec|ForkExe
 func TestPipelineCannotHideFailures(t *testing.T) {
 	const root = "../.."
 	tags := map[string]bool{ // files that need a build tag, with a reason
-		"internal/platform/hostread_test.go":       true, // reads the real host; run by hand
-		"internal/analyzer/audit_findings_test.go": true, // open findings; ends when they are fixed
-		"internal/cli/root_isolated.go":            true, // test build of the program
-		"internal/cli/root_release.go":             true,
+		"internal/platform/hostread_test.go": true, // reads the real host; run by hand
+		"internal/cli/root_isolated.go":      true, // test build of the program
+		"internal/cli/root_release.go":       true,
 	}
 	skips := map[string]bool{ // tests that depend on the machine
 		"internal/platform/platform_test.go": true, "internal/cli/commands_test.go": true,

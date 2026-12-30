@@ -13,6 +13,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"mvdan.cc/sh/v3/syntax"
 
@@ -24,6 +25,10 @@ import (
 const (
 	DefaultMaxBytes    = 1 << 20
 	DefaultMaxEvidence = 20_000
+	DefaultMaxCommands = 1_000_000
+	DefaultMaxDuration = 10 * time.Second
+	maxResolvedBytes   = 64 << 20 // argument text built from variables
+	maxEvidenceBytes   = 48 << 20
 	maxStringDepth     = 3  // nested sh -c / eval strings
 	maxWrapperDepth    = 32 // sudo env nice ...
 	maxValue           = 4096
@@ -50,7 +55,9 @@ const (
 type Options struct {
 	MaxBytes    int
 	MaxEvidence int
-	Artifact    string // recorded as the evidence source, e.g. a package name
+	MaxCommands int           // simple commands, counting repeated analysis
+	MaxDuration time.Duration // checked between steps; not a hard limit
+	Artifact    string        // recorded as the evidence source, e.g. a package name
 }
 
 // Result is everything learned from one script.
@@ -63,9 +70,88 @@ type Result struct {
 	Lines       int                 `json:"lines"`
 	Statements  int                 `json:"statements"`
 	Truncated   bool                `json:"truncated"`
+	Limit       string              `json:"limit,omitempty"` // the limit that ended the analysis early
+	Coverage    Coverage            `json:"coverage"`
 	Limitations []string            `json:"limitations"`
 	Evidence    []evidence.Evidence `json:"evidence,omitempty"`
 }
+
+// Coverage says how much of the behaviour was understood. It is separate from
+// the syntax status: a script can parse without errors and still run code that
+// is not part of it.
+type Coverage struct {
+	Commands     int      `json:"commands"`     // simple commands examined
+	Recognized   int      `json:"recognized"`   // operations with a known target
+	Unresolved   int      `json:"unresolved"`   // operations with an unknown target
+	External     int      `json:"external"`     // other programs that would run
+	Unclassified int      `json:"unclassified"` // known tools used in a way that is not understood
+	Dynamic      int      `json:"dynamic"`      // commands only known at run time
+	Sourced      int      `json:"sourced"`      // other files that would run as shell code
+	Complete     bool     `json:"complete"`
+	Reasons      []string `json:"reasons,omitempty"`
+}
+
+// Recorded reports whether the assessment holds coverage. Those made before
+// 1.0.0 was released do not.
+func (c Coverage) Recorded() bool { return c.Complete || len(c.Reasons) > 0 }
+
+// Summary describes the coverage in a few words.
+func (c Coverage) Summary() string {
+	switch {
+	case !c.Recorded():
+		return "not recorded"
+	case c.Complete:
+		return fmt.Sprintf("yes, all %d commands", c.Commands)
+	}
+	return "only in part"
+}
+
+func (r *Result) cover(commands int) {
+	c := Coverage{Commands: commands}
+	for _, e := range r.Evidence {
+		switch {
+		case e.Class != evidence.Predicted || e.Category == "env.access":
+		case e.Category == "dynamic.command":
+			c.Dynamic++
+		case e.Category == "script.source":
+			c.Sourced++
+		case e.Attr("unclassified") != "":
+			c.Unclassified++
+		case e.Category == "process.invoke":
+			c.External++
+		case e.Certainty == evidence.Unresolved:
+			c.Unresolved++
+		default:
+			c.Recognized++
+		}
+	}
+	add := func(n int, one, many string) {
+		if n == 1 {
+			c.Reasons = append(c.Reasons, "1 "+one)
+		} else if n > 1 {
+			c.Reasons = append(c.Reasons, fmt.Sprintf("%d %s", n, many))
+		}
+	}
+	switch r.Syntax {
+	case SyntaxUnsupported:
+		c.Reasons = append(c.Reasons, "the script's language is not supported")
+	case SyntaxPartial:
+		c.Reasons = append(c.Reasons, "part of the script could not be parsed")
+	}
+	if r.Truncated {
+		c.Reasons = append(c.Reasons, "an analysis limit was reached: "+r.Limit)
+	}
+	add(c.Dynamic, "command is only known at run time", "commands are only known at run time")
+	add(c.Sourced, "other script would run and was not analysed", "other scripts would run and were not analysed")
+	add(c.External, "program would run whose behaviour was not analysed", "programs would run whose behaviour was not analysed")
+	add(c.Unclassified, "command was used in a way that is not understood", "commands were used in a way that is not understood")
+	add(c.Unresolved, "operation has a target that is not known", "operations have a target that is not known")
+	c.Complete = len(c.Reasons) == 0
+	r.Coverage = c
+}
+
+// errBudget ends parsing when the time budget is used up.
+var errBudget = errors.New("time budget used up")
 
 // Analyze inspects one script. Errors mean the input could not be analysed at
 // all; syntax problems are reported in the result instead.
@@ -75,6 +161,12 @@ func Analyze(ctx context.Context, name string, src []byte, o Options) (Result, e
 	}
 	if o.MaxEvidence <= 0 {
 		o.MaxEvidence = DefaultMaxEvidence
+	}
+	if o.MaxCommands <= 0 {
+		o.MaxCommands = DefaultMaxCommands
+	}
+	if o.MaxDuration <= 0 {
+		o.MaxDuration = DefaultMaxDuration
 	}
 	if len(src) > o.MaxBytes {
 		return Result{}, fmt.Errorf("%w: %d bytes, limit %d", ErrTooLarge, len(src), o.MaxBytes)
@@ -87,7 +179,8 @@ func Analyze(ctx context.Context, name string, src []byte, o Options) (Result, e
 	}
 	w := &walker{
 		ctx: ctx, file: sanitize.Clip(sanitize.Redact(sanitize.EncodePath([]byte(name))), maxValue), opts: o,
-		funcs: map[string]bool{}, env: map[string]int{},
+		funcs: map[string]*function{}, env: map[string]int{}, secrets: map[string]bool{}, downloaded: map[string][]int{},
+		deadline: time.Now().Add(o.MaxDuration),
 	}
 	r := Result{Lines: bytes.Count(src, []byte("\n")) + 1, Limitations: []string{
 		"Static analysis predicts possible behaviour. It does not show what ran, and scripts can hide behaviour from it.",
@@ -107,16 +200,19 @@ func Analyze(ctx context.Context, name string, src []byte, o Options) (Result, e
 			Subject: evidence.Subject{Kind: "interpreter", Value: r.Interpreter}, Certainty: evidence.Unresolved, Confidence: evidence.High,
 			Availability: evidence.Unsupported, Explanation: "Only POSIX shell and Bash scripts can be analysed. The behaviour of this script is unknown."})
 		r.Evidence = w.finish()
+		r.cover(0)
 		return r, nil
 	}
 
 	r.Syntax = SyntaxOK
 	u := &unit{src: src, variant: variant}
-	perr := u.parse(ctx)
+	perr := u.parse(ctx, w.deadline)
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if perr != nil {
+	if errors.Is(perr, errBudget) {
+		w.outOfTime()
+	} else if perr != nil {
 		r.Syntax = SyntaxPartial
 		r.ErrorLine, r.SyntaxError = describe(perr)
 		w.add(evidence.Evidence{Class: evidence.Unknown, Category: "analysis.syntax", Source: evidence.Source{Line: r.ErrorLine},
@@ -130,15 +226,16 @@ func Analyze(ctx context.Context, name string, src []byte, o Options) (Result, e
 		return Result{}, w.err
 	}
 	w.reportEnv()
-	r.Truncated = w.truncated
+	r.Truncated, r.Limit = w.truncated, w.why
 	r.Evidence = w.finish()
+	r.cover(w.commands)
 	return r, nil
 }
 
 func describe(err error) (int, string) {
 	var pe syntax.ParseError
 	if errors.As(err, &pe) {
-		return max(1, int(pe.Pos.Line())), sanitize.Terminal(sanitize.Clip(pe.Text, 200))
+		return max(1, int(pe.Pos.Line())), sanitize.Terminal(sanitize.Clip(sanitize.Redact(pe.Text), 200))
 	}
 	var le syntax.LangError
 	if errors.As(err, &le) {
@@ -179,13 +276,17 @@ func dialect(src []byte) (name, interpreter string, v syntax.LangVariant) {
 
 // ctxReader lets a deadline interrupt the parser between its small reads.
 type ctxReader struct {
-	ctx context.Context
-	r   io.Reader
+	ctx      context.Context
+	deadline time.Time
+	r        io.Reader
 }
 
 func (c ctxReader) Read(p []byte) (int, error) {
 	if err := c.ctx.Err(); err != nil {
 		return 0, err
+	}
+	if time.Now().After(c.deadline) {
+		return 0, errBudget
 	}
 	return c.r.Read(p)
 }
@@ -203,11 +304,17 @@ type unit struct {
 	firstWrite map[string]uint
 	ifs        bool
 	writes     map[string]int
+	decls      []*syntax.FuncDecl
+	secrets    []string
+	// frozen means that the outer shell already expanded every variable that
+	// has a value here, as in an unquoted here-document.
+	frozen      bool
+	foreignHome bool // HOME may be another directory than for the script
 }
 
-func (u *unit) parse(ctx context.Context) error {
+func (u *unit) parse(ctx context.Context, deadline time.Time) error {
 	p := syntax.NewParser(syntax.Variant(u.variant))
-	for s, err := range p.StmtsSeq(ctxReader{ctx, bytes.NewReader(u.src)}) {
+	for s, err := range p.StmtsSeq(ctxReader{ctx, deadline, bytes.NewReader(u.src)}) {
 		if err != nil {
 			return err
 		}
@@ -229,12 +336,12 @@ type scope struct {
 	tags       []string
 	privileged bool
 	background bool
-	piped      bool // standard input comes from another command
-	from, to   int  // evidence produced by that command
-	hdoc       *syntax.Redirect
+	in         *input
 	strings    int // depth of nested command strings
 	wrappers   int
 	lowConf    string
+	root       *target // commands act on another root directory or system
+	otherHome  bool    // child shells may have another home directory
 }
 
 func (s scope) tag(t string) scope {
@@ -260,15 +367,27 @@ type walker struct {
 	endLine   int
 	excerptOf syntax.Node // node that excerpt and endLine describe
 	dir       cwd
-	funcs     map[string]bool // value: the body may change directory
-	env       map[string]int  // index into envUses
+	funcs     map[string]*function
+	aliases   int
+	env       map[string]int // index into envUses
 	envUses   []envUse
 	ev        []evidence.Evidence
 	links     [][2]int
 	inFunc    int
 	truncated bool
+	why       string // the limit that was reached
 	steps     int
 	err       error
+
+	deadline       time.Time
+	commands       int
+	resolvedBytes  int
+	evidenceBytes  int
+	known          bool // the current command is understood and changes nothing
+	calls          []inputCall
+	downloaded     map[string][]int // variables that hold downloaded text
+	secrets        map[string]bool
+	tooManySecrets bool
 }
 
 type envUse struct {
@@ -278,12 +397,32 @@ type envUse struct {
 }
 
 func (w *walker) stop() bool {
-	if w.err == nil {
+	if w.err == nil && !w.truncated {
 		if w.steps++; w.steps%64 == 0 {
-			w.err = w.ctx.Err()
+			if w.err = w.ctx.Err(); w.err == nil && time.Now().After(w.deadline) {
+				w.outOfTime()
+			}
 		}
 	}
 	return w.err != nil || w.truncated
+}
+
+func (w *walker) limit(why string) {
+	if !w.truncated {
+		w.truncated, w.why = true, why
+	}
+}
+
+func (w *walker) outOfTime() {
+	w.limit(fmt.Sprintf("the time budget of %v for one script", w.opts.MaxDuration))
+}
+
+// spend accounts for n bytes of argument text and reports whether to stop.
+func (w *walker) spend(n int) bool {
+	if w.resolvedBytes += n; w.resolvedBytes > maxResolvedBytes {
+		w.limit(fmt.Sprintf("%d MiB of argument text", maxResolvedBytes>>20))
+	}
+	return w.truncated
 }
 
 // runUnit analyses a parsed unit and restores the walker's position after it.
@@ -329,16 +468,16 @@ func (w *walker) stmt(s *syntax.Stmt, sc scope) {
 		defer func() { w.dir = before }()
 	}
 	w.cur = s
-	sc.hdoc = nil
+	in := sc.in
 	for _, r := range s.Redirs {
 		if w.stop() {
 			return
 		}
-		if r.Hdoc != nil || r.Op == syntax.WordHdoc {
-			sc.hdoc = r
-		}
+		from := len(w.ev)
 		w.redirect(r, sc)
+		in = w.inputOf(r, in, from)
 	}
+	sc.in = in
 	w.cur = s
 	switch c := s.Cmd.(type) {
 	case nil:
@@ -373,11 +512,15 @@ func (w *walker) stmt(s *syntax.Stmt, sc scope) {
 		w.binary(c, sc)
 	case *syntax.FuncDecl:
 		if c.Name != nil {
-			w.funcs[c.Name.Value] = w.unit.cdNodes[c] || w.funcs[c.Name.Value]
+			fn := w.funcs[c.Name.Value]
+			if fn == nil {
+				fn = &function{}
+				w.funcs[c.Name.Value] = fn
+			}
+			fn.defined = true
+			fn.cd = fn.cd || w.unit.cdNodes[c]
+			sc.in = &input{kind: "input of the function", fn: fn}
 			sc = sc.tag("function:" + sanitize.Clip(sanitize.Terminal(c.Name.Value), 80))
-		}
-		if w.unit.cdNodes[c] {
-			w.dir = cwd{} // it may be called at any later point
 		}
 		w.isolated(func() {
 			w.dir = cwd{}
@@ -396,7 +539,7 @@ func (w *walker) stmt(s *syntax.Stmt, sc scope) {
 		}
 	case *syntax.DeclClause:
 		for _, a := range c.Args {
-			w.scan(a, sc)
+			w.assign(a, sc)
 		}
 	default:
 		w.scan(c, sc)
@@ -416,13 +559,12 @@ func (w *walker) binary(c *syntax.BinaryCmd, sc scope) {
 		from := len(w.ev)
 		w.isolated(func() { w.stmt(c.X, sc) })
 		right := sc
-		right.piped, right.from, right.to = true, from, len(w.ev)
+		right.in = &input{kind: "pipeline", from: from, to: len(w.ev), node: c.X}
 		w.isolated(func() { w.stmt(c.Y, right) })
 	case syntax.OrStmt:
 		before := w.dir
 		w.stmt(c.X, sc)
 		after := w.dir
-		w.dir = before
 		if after != before {
 			w.dir = cwd{}
 		}
@@ -430,8 +572,8 @@ func (w *walker) binary(c *syntax.BinaryCmd, sc scope) {
 		switch {
 		case leaves(c.Y):
 			w.dir = after // reached only if the left side succeeded
-		case after != before:
-			w.dir = cwd{}
+		case after != before || w.dir != before:
+			w.dir = cwd{} // only one of the two sides decides
 		}
 	default: // &&
 		before := w.dir
@@ -462,7 +604,7 @@ func (w *walker) scan(n syntax.Node, sc scope) {
 	if n == nil || w.stop() {
 		return
 	}
-	sc.piped, sc.hdoc = false, nil
+	sc.in = nil
 	syntax.Walk(n, func(n syntax.Node) bool {
 		var list []*syntax.Stmt
 		switch x := n.(type) {
@@ -483,17 +625,26 @@ func (w *walker) scan(n syntax.Node, sc scope) {
 func (w *walker) call(c *syntax.CallExpr, sc scope) {
 	from := len(w.ev)
 	for _, a := range c.Assigns {
-		w.scan(a, sc)
+		w.assign(a, sc)
 	}
 	args := make([]word, len(c.Args))
 	for i, a := range c.Args {
 		w.scan(a, sc)
 		args[i] = w.resolve(a)
+		if w.stop() {
+			return
+		}
 	}
 	if len(args) == 0 || w.stop() {
 		return
 	}
 	w.cur = c
+	for _, a := range c.Assigns {
+		if a.Name != nil && a.Name.Value == "HOME" {
+			sc.otherHome = true
+		}
+	}
+	w.noteSecrets(args)
 	w.command(args, sc, from)
 }
 
@@ -511,7 +662,7 @@ func (w *walker) currentExcerpt() string {
 		if len(raw) > 2048 {
 			raw = raw[:2048]
 		}
-		lines := strings.Split(sanitize.Redact(raw), "\n")
+		lines := strings.Split(w.scrub(sanitize.Redact(raw), false), "\n")
 		for i := range lines {
 			lines[i] = sanitize.Terminal(strings.ReplaceAll(lines[i], "\t", "    "))
 		}
@@ -523,7 +674,11 @@ func (w *walker) currentExcerpt() string {
 // add records evidence and returns its index, or -1 once the limit is reached.
 func (w *walker) add(e evidence.Evidence) int {
 	if len(w.ev) >= w.opts.MaxEvidence {
-		w.truncated = true
+		w.limit(fmt.Sprintf("%d results", w.opts.MaxEvidence))
+		return -1
+	}
+	if w.evidenceBytes += len(e.Subject.Value) + len(e.Excerpt) + 256; w.evidenceBytes > maxEvidenceBytes {
+		w.limit(fmt.Sprintf("%d MiB of results", maxEvidenceBytes>>20))
 		return -1
 	}
 	e.Source.Module, e.Source.Artifact, e.Source.File = "analyzer", w.opts.Artifact, w.file
@@ -538,17 +693,28 @@ func (w *walker) link(a, b int) {
 }
 
 func (w *walker) finish() []evidence.Evidence {
+	for _, c := range w.calls {
+		for _, i := range c.fn.readers {
+			w.linkDownloads(i, c.in.from, c.in.to)
+			w.linkVariables(i, c.in.node)
+		}
+	}
+	w.scrubAll()
 	if w.truncated {
 		w.ev = append(w.ev, evidence.Evidence{Class: evidence.Unknown, Category: "analysis.truncated",
 			Source:  evidence.Source{Module: "analyzer", Artifact: w.opts.Artifact, File: w.file},
 			Subject: evidence.Subject{Kind: "source", Value: "remaining operations"}, Certainty: evidence.Unresolved,
 			Confidence: evidence.High, Availability: evidence.Partial,
-			Explanation: fmt.Sprintf("Analysis stopped after %d results. Further operations are not listed.", w.opts.MaxEvidence)})
+			Explanation: "Analysis of this script stopped at a limit: " + w.why + ". Further operations are not listed."})
 	}
 	evidence.AssignIDs(w.ev)
+	linked := make(map[[2]int]bool, len(w.links))
 	for _, l := range w.links {
-		a, b := &w.ev[l[0]], &w.ev[l[1]]
-		if !slices.Contains(a.Related, b.ID) {
+		if l[0] > l[1] {
+			l[0], l[1] = l[1], l[0]
+		}
+		if a, b := &w.ev[l[0]], &w.ev[l[1]]; !linked[l] {
+			linked[l] = true
 			a.Related = append(a.Related, b.ID)
 			b.Related = append(b.Related, a.ID)
 		}
@@ -569,14 +735,4 @@ func (w *walker) reportEnv() {
 			Availability: evidence.Available, Attributes: attrs, Relevance: rel,
 			Explanation: "Reads a variable that the script does not set itself."})
 	}
-}
-
-func sensitiveName(n string) bool {
-	n = strings.ToUpper(n)
-	for _, s := range []string{"SECRET", "TOKEN", "PASSWORD", "PASSWD", "API_KEY", "APIKEY", "ACCESS_KEY", "PRIVATE_KEY", "CREDENTIAL"} {
-		if strings.Contains(n, s) {
-			return true
-		}
-	}
-	return false
 }
