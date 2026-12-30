@@ -93,7 +93,11 @@ func DecodePath(s string) ([]byte, error) {
 	return out, nil
 }
 
-const secretName = `(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?|auth[_-]?key|license[_-]?key|jwt)`
+const secretName = `(?:pass(?:word|wd|phrase)?|secret[_-]?key|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?|auth[_-]?key|license[_-]?key|(?:app|master|encryption|signing|session)[_-]?key|jwt)`
+
+// nameEnd matches what can follow such a word in the name of a setting that
+// holds the credential itself, unlike "_file" or "_url".
+const nameEnd = `(?:[_-](?:key|base|value|prod|production|staging|dev|development|test|v?[0-9]+))*`
 
 // quoted matches one value, quoted or not.
 const quoted = `(?:"[^"]*"|'[^']*'|[^\s'";&|]+)`
@@ -109,6 +113,8 @@ var redactions = []struct {
 	repl  string
 	needs [][]string
 }{
+	// 'NAME' => 'value', define('NAME', 'value') and ['NAME'] = 'value'.
+	{regexp.MustCompile(`(?i)(["'][a-z0-9_. -]*` + secretName + `[a-z0-9_]*\\?["']\s*\]?\s*(?:=>|,|=)\s*)(\\?"[^"\n]+"|\\?'[^'\n]+')`), "${1}" + Marker, [][]string{{"'", `"`}, secretWords}},
 	{regexp.MustCompile(`(?s)-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)`), Marker, [][]string{{"-----begin"}}},
 	{regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/\s'"?#]+@`), "${1}" + Marker + "@", [][]string{{"://"}, {"@"}}},
 	{regexp.MustCompile(`(?i)(hooks\.slack\.com/(?:services|workflows)/|discord(?:app)?\.com/api/webhooks/)[^\s'"]+`), "${1}" + Marker, [][]string{{".com/"}}},
@@ -119,14 +125,15 @@ var redactions = []struct {
 	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*` + secretName + `[a-z0-9_]*=)` + quoted), "${1}" + Marker, [][]string{{"="}, secretWords}},
 	{regexp.MustCompile(`(?i)(\b[a-z0-9]+pw=)` + quoted), "${1}" + Marker, [][]string{{"pw="}}},
 	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*_(?:key|pwd|pw|pass|psk|auth)=)("[^"/~$]*"|'[^'/~$]*'|[^\s'"/~$;&|][^\s'";&|]*)`), "${1}" + Marker, [][]string{{"="}, {"_"}}},
-	{regexp.MustCompile(`(?i)(\b[a-z0-9_-]*` + secretName + `\\?["']?\s*:\s*)(\\"[^"\\]+\\"|"[^"]+"|'[^']+'|[^\s'",;{}\\]+)`), "${1}" + Marker, [][]string{{":"}, secretWords}},
+	{regexp.MustCompile(`(?i)(\b[a-z0-9_-]*` + secretName + nameEnd + `\\?["']?\s*:\s*)(\\"[^"\\]+\\"|"[^"]+"|'[^']+'|[^\s'",;{}\\]+)`), "${1}" + Marker, [][]string{{":"}, secretWords}},
+	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*_(?:pwd|psk)\\?["']?\s*:\s*)(\\"[^"\\]+\\"|"[^"]+"|'[^']+'|[^\s'",;{}\\]+)`), "${1}" + Marker, [][]string{{":"}, {"_pwd", "_psk"}}},
 	{regexp.MustCompile(`((?:^|\s)(?:-u|-U|--user|--proxy-user)[ =]?['"]?[^\s:'"]+:)[^\s'"]+`), "${1}" + Marker, [][]string{{"-u"}, {":"}}},
 	// Settings in files, databases and services.
 	{regexp.MustCompile(`(?i)(\b[a-z0-9_.-]*` + secretName + `[a-z0-9_]*[ \t]+=[ \t]*|\b[a-z0-9_.-]*` + secretName + `[a-z0-9_]*[ \t]*=[ \t]+)` + quoted), "${1}" + Marker, [][]string{{"="}, secretWords}},
 	{regexp.MustCompile(`(?i)(\bpsk[ \t]*=[ \t]*)` + quoted), "${1}" + Marker, [][]string{{"psk"}}},
 	{regexp.MustCompile(`(?i)((?:set-)?cookie\s*:\s*)[^\r\n'"]+`), "${1}" + Marker, [][]string{{"cookie"}}},
 	{regexp.MustCompile(`(?i)(/bot[0-9]+:)[A-Za-z0-9_-]{6,}`), "${1}" + Marker, [][]string{{"/bot"}}},
-	{regexp.MustCompile(`(?i)(\bidentified\s+(?:with\s+\S+\s+)?(?:by|as)\s+(?:password\s+)?|\bpassword\s*\(?\s*)(\\?'[^']*'|\\?"[^"]*")`), "${1}" + Marker, [][]string{{"identified", "password"}}},
+	{regexp.MustCompile(`(?i)(\bidentified\s+(?:with\s+\S+\s+)?(?:by|as)\s+(?:password\s+)?|\bpassword(?:\s+|\s*\(\s*))(\\?'[^']*'|\\?"[^"]*")`), "${1}" + Marker, [][]string{{"identified", "password"}}},
 	{regexp.MustCompile(`(?i)(\b(?:requirepass|masterauth)\s+)[^\s'"]+`), "${1}" + Marker, [][]string{{"requirepass", "masterauth"}}},
 	{regexp.MustCompile(`(?i)(<[a-z0-9_:-]*` + secretName + `>)[^<]+`), "${1}" + Marker, [][]string{{"<"}, secretWords}},
 	{regexp.MustCompile(`(?i)(\bset\s+[a-z0-9_.-]*` + secretName + `[a-z0-9_]*\s+)` + quoted), "${1}" + Marker, [][]string{{"set"}, secretWords}},
@@ -140,6 +147,10 @@ var redactions = []struct {
 // formats, not every secret.
 func Redact(s string) string {
 	low, ascii := lower(s)
+	if !ascii || hasAll(low, [][]string{secretWords}) {
+		s = substitutions(s)
+		low, ascii = lower(s)
+	}
 	for _, r := range redactions {
 		// Outside ASCII, unusual letters can match as ordinary ones, for
 		// example a long s, so everything is tried.
@@ -150,6 +161,51 @@ func Redact(s string) string {
 			s = out
 			low, ascii = lower(s)
 		}
+	}
+	return s
+}
+
+// delimiters are the usual ones of "s/old/new/" in sed, Perl and ex.
+const delimiters = "/|#,@~!%:"
+
+var substitution = func() map[byte]*regexp.Regexp {
+	m := map[byte]*regexp.Regexp{}
+	for _, d := range []byte(delimiters) {
+		c := regexp.QuoteMeta(string(d))
+		part := `((?:[^\n\\` + c + `]|\\.)*)`
+		m[d] = regexp.MustCompile(`((?:^|[^A-Za-z0-9\\])s` + c + `)` + part + c + part + c)
+	}
+	return m
+}()
+
+var (
+	wholeName   = `[a-z0-9_.-]*` + secretName + nameEnd
+	placeholder = regexp.MustCompile(`(?i)^[^a-z0-9]*[a-z0-9_.-]*` + secretName + `(?:[_-][a-z0-9_]*)?[^a-z0-9:=]*$`)
+	setting     = regexp.MustCompile(`(?i)^((?:.*[^a-z0-9_.-])?` + wholeName + `\\?["']?(?:\s*[=:]\s*|\s+))(.+)$`)
+)
+
+// substitutions hides credentials in the new text of "s/old/new/". Without
+// this, the name of a setting in the old text hides the value in the new one.
+func substitutions(s string) string {
+	for _, d := range []byte(delimiters) {
+		if !strings.Contains(s, "s"+string(d)) || strings.Count(s, string(d)) < 3 {
+			continue
+		}
+		s = substitution[d].ReplaceAllStringFunc(s, func(m string) string {
+			p := substitution[d].FindStringSubmatch(m)
+			switch {
+			case p[3] == "" || strings.Contains(p[3], Marker):
+				return m
+			case placeholder.MatchString(p[2]):
+				if d == '/' && (m[0] == '/' || m[0] == '$') {
+					return m // a path such as /srv/s/token/x/
+				}
+				p[3] = Marker
+			default:
+				p[3] = setting.ReplaceAllString(p[3], "${1}"+Marker)
+			}
+			return p[1] + p[2] + string(d) + p[3] + string(d)
+		})
 	}
 	return s
 }
