@@ -523,6 +523,45 @@ describe('honest lists', () => {
     )
   })
 
+  it('shows how much of a script was understood', async () => {
+    const show = (coverage: unknown) =>
+      serve({
+        'GET assessments/assessment-001/evidence': evidencePage,
+        'GET assessments/assessment-001': {
+          ...reply,
+          assessment: {
+            ...reply.assessment,
+            script: { ...reply.assessment.script, coverage },
+            package: {
+              name: 'p',
+              version: '1',
+              architecture: 'all',
+              maintainer: 'm',
+              description: 'd',
+              unpacked_bytes: 2,
+              dependencies: null,
+              conffiles: null,
+              scripts: [{ name: 'postinst', size: 1, dialect: 'sh', syntax: 'ok', coverage }],
+            },
+          },
+        },
+      })
+    show({ commands: 4, complete: false, reasons: ['1 command is only known at run time'] })
+    const view = open('/assessments/assessment-001')
+    expect(await screen.findByText('Only in part')).toBeVisible()
+    expect(screen.getByRole('region', { name: 'Package' })).toHaveTextContent(
+      'parsed, but 1 command is only known at run time',
+    )
+    view.unmount()
+    show({ commands: 4, complete: true })
+    const second = open('/assessments/assessment-001')
+    expect(await screen.findByText('Yes, all 4 commands')).toBeVisible()
+    second.unmount()
+    show(undefined)
+    open('/assessments/assessment-001')
+    expect(await screen.findByText('Not recorded')).toBeVisible()
+  })
+
   it('returns focus to where the evidence was opened', async () => {
     serve({
       'GET assessments/assessment-001/evidence': evidencePage,

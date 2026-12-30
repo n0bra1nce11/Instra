@@ -107,9 +107,16 @@ export interface PackageInfo {
         syntax: string
         syntax_error?: string
         truncated?: boolean
+        coverage?: ScriptCoverage
       }[]
     | null
   unpacked_bytes: number
+}
+/** How much of a script's behaviour was understood. Older assessments lack it. */
+export interface ScriptCoverage {
+  commands: number
+  complete: boolean
+  reasons?: string[]
 }
 export interface ScriptInfo {
   dialect: string
@@ -118,6 +125,7 @@ export interface ScriptInfo {
   lines: number
   statements: number
   truncated: boolean
+  coverage?: ScriptCoverage
 }
 
 export interface Assessment {

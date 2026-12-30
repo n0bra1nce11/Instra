@@ -120,7 +120,7 @@ func (c *command) showAssessment(a assessment.Assessment, n int) error {
 		rows = append(rows, [2]string{"SHA-256", a.Artifact.SHA256}, [2]string{"Size", app.Size(a.Artifact.Size)})
 	}
 	if s := a.Script; s != nil {
-		rows = append(rows, [2]string{"Language", s.Dialect}, [2]string{"Syntax", string(s.Syntax)})
+		rows = append(rows, [2]string{"Language", s.Dialect}, [2]string{"Syntax", string(s.Syntax)}, [2]string{"Behaviour understood", s.Coverage.Summary()})
 	}
 	if x := a.Package; x != nil {
 		var deps, scripts []string

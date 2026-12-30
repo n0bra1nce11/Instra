@@ -501,6 +501,8 @@ func judgeUnit(effect string, c diff.Change) verdict {
 		yes, no = started, gone || stopped
 	case "unmask":
 		yes, no = !gone && masked(before) && !masked(after), !masked(before) && masked(after)
+	case "stop":
+		yes, no = gone || stopped, started
 	case "disable":
 		yes, no = gone || disabled || stopped || masked(after) && !masked(before), enabled || started
 	case "remove":

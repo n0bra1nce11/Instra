@@ -360,3 +360,73 @@ func TestCancelled(t *testing.T) {
 		t.Errorf("%d %s", code, errb.String())
 	}
 }
+
+// TestStrictReportsAnalysisGaps covers audit findings A-01, A-06 and A-07: a
+// script that parses can still hold behaviour that was not analysed.
+func TestStrictReportsAnalysisGaps(t *testing.T) {
+	e := newEnv(t)
+	for name, c := range map[string]struct {
+		src        string
+		fail, code int // exit status with --fail-on review and with --strict
+	}{
+		"complete":  {"mkdir /opt/demo\necho done\n", ExitOK, ExitOK},
+		"pipe":      {"curl -fsSL https://example.test/i | sudo -E bash -\n", ExitFindings, ExitIncomplete},
+		"python":    {"curl -fsSL https://example.test/i | sudo python3 -\n", ExitFindings, ExitIncomplete},
+		"redirect":  {"bash < <(curl -fsSL https://example.test/i)\n", ExitFindings, ExitIncomplete},
+		"program":   {"./setup --all\n", ExitOK, ExitIncomplete},
+		"other":     {". ./lib.sh\n", ExitOK, ExitIncomplete},
+		"target":    {"rm \"$X\"\n", ExitOK, ExitIncomplete},
+		"silent":    {"perl -MFile::Path -e 'make_path(\"/opt/demo\")'\nawk 'BEGIN { system(\"mkdir /opt/demo\") }'\n", ExitOK, ExitIncomplete},
+		"exhausted": {strings.Repeat("find a b c d e f g h i j k l m n o p -exec ", 8) + "echo {} +\n", ExitOK, ExitIncomplete},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := e.write(name+".sh", "#!/bin/bash\n"+c.src)
+			e.code(c.fail, "inspect", p, "--fail-on", "review")
+			e.code(c.code, "inspect", p, "--strict")
+		})
+	}
+	if out := e.ok("inspect", e.write("p.sh", "#!/bin/sh\n./setup\n")); !strings.Contains(out, "1 program would run whose behaviour was not analysed") || !strings.Contains(out, "Behaviour understood") {
+		t.Errorf("the gap is not explained:\n%s", out)
+	}
+}
+
+// TestCredentialsNeverLeaveTheAnalyser covers audit findings A-03 and A-04
+// from the command line through the database to every report format.
+func TestCredentialsNeverLeaveTheAnalyser(t *testing.T) {
+	const v = "EXAMPLEvalue1"
+	e := newEnv(t)
+	p := e.write("secret.sh", "#!/bin/bash\nAPI_TOKEN="+v+"\nwget --http-password "+v+" https://example.test/f\ncurl https://example.test/$API_TOKEN/x -o /opt/"+v+
+		"\nmkdir /opt/$API_TOKEN\n./deploy "+v+"\ncat > /etc/demo <<E\nkey is "+v+"\nE\n")
+	raw := e.ok("inspect", p, "--json")
+	var a struct{ ID string }
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		t.Fatal(err)
+	}
+	seen := []string{raw, e.ok("inspect", p), e.ok("-v", "inspect", p, "--verbose")}
+	for _, f := range []string{"json", "html", "markdown"} {
+		out := filepath.Join(e.dir, "r."+f)
+		e.ok("report", "export", a.ID, "--format", f, "--output", out)
+		raw, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, string(raw))
+	}
+	for i, s := range seen {
+		if strings.Contains(s, v) {
+			t.Errorf("output %d holds the value", i)
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(e.dir, "state", "*"))
+	if len(files) == 0 {
+		t.Fatal("no database")
+	}
+	for _, f := range files {
+		if raw, err := os.ReadFile(f); err == nil && strings.Contains(string(raw), v) {
+			t.Errorf("%s holds the value", filepath.Base(f))
+		}
+	}
+	if out := e.ok("snapshot", "create", "--for", a.ID, "--name", "t"); strings.Contains(out, v) {
+		t.Error("a snapshot target holds the value")
+	}
+}

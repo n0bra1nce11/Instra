@@ -269,7 +269,8 @@ func build(d Document) view {
 	v.pkg(a)
 	if s := a.Script; s != nil {
 		v.Tables = append(v.Tables, table{Title: "Script analysis", Head: []string{"Property", "Value"}, Rows: [][]string{
-			{"Language", clean(s.Dialect)}, {"Syntax", string(s.Syntax)}, {"Lines", strconv.Itoa(s.Lines)}, {"Statements", strconv.Itoa(s.Statements)}, {"Limit reached", yes(s.Truncated)}, {"Syntax message", clean(s.SyntaxError)}}})
+			{"Language", clean(s.Dialect)}, {"Syntax", string(s.Syntax)}, {"Lines", strconv.Itoa(s.Lines)}, {"Statements", strconv.Itoa(s.Statements)}, {"Limit reached", yes(s.Truncated)}, {"Syntax message", clean(s.SyntaxError)},
+			{"Behaviour understood", s.Coverage.Summary()}, {"Not understood", clean(strings.Join(s.Coverage.Reasons, "; "))}}})
 	}
 	classes := a.CountByClass()
 	t := table{Title: "Evidence by class", Head: []string{"Class", "Meaning", "Items"}}
@@ -385,7 +386,7 @@ func (v *view) pkg(a assessment.Assessment) {
 		deps = append(deps, d.Kind+": "+d.Value)
 	}
 	for _, s := range p.Scripts {
-		scripts = append(scripts, fmt.Sprintf("%s (syntax: %s)", s.Name, s.Syntax))
+		scripts = append(scripts, fmt.Sprintf("%s (syntax: %s; behaviour understood: %s)", s.Name, s.Syntax, s.Coverage.Summary()))
 	}
 	t := table{Title: "Declared package metadata", Note: "The builder of the package states these values. They do not prove its origin.", Head: []string{"Field", "Value"}}
 	for _, r := range [][2]string{{"Package", p.Name}, {"Version", p.Version}, {"Architecture", p.Architecture}, {"Maintainer", p.Maintainer}, {"Section", p.Section}, {"Homepage", p.Homepage}, {"Description", p.Description},

@@ -223,3 +223,14 @@ func TestDefaultNamesDoNotCorruptEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestCoverageIsReported(t *testing.T) {
+	a := sample("x")
+	a.Kind = assessment.Script
+	a.Script = &analyzer.Result{Syntax: analyzer.SyntaxOK, Coverage: analyzer.Coverage{Commands: 7, External: 2, Reasons: []string{"2 programs would run whose behaviour was not analysed"}}}
+	for _, f := range []Format{HTML, Markdown} {
+		if out := render(t, f, a, Options{}); !strings.Contains(out, "2 programs would run whose behaviour was not analysed") || !strings.Contains(out, "Behaviour understood") {
+			t.Errorf("%s does not show what was not understood", f)
+		}
+	}
+}
