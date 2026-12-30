@@ -1,0 +1,845 @@
+{
+  "dialect": "bash",
+  "interpreter": "bash",
+  "syntax": "ok",
+  "lines": 34,
+  "statements": 19,
+  "truncated": false,
+  "coverage": {
+    "commands": 34,
+    "recognized": 26,
+    "unresolved": 1,
+    "external": 0,
+    "unclassified": 0,
+    "dynamic": 2,
+    "sourced": 0,
+    "complete": false,
+    "reasons": [
+      "2 commands are only known at run time",
+      "1 operation has a target that is not known"
+    ]
+  },
+  "limitations": [
+    "Static analysis predicts possible behaviour. It does not show what ran, and scripts can hide behaviour from it.",
+    "Read-only text utilities and shell builtins are not reported individually."
+  ],
+  "evidence": [
+    {
+      "id": "ev-c644f416040e71f6",
+      "class": "PREDICTED",
+      "category": "privilege.request",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 14,
+        "column": 1,
+        "end_line": 14
+      },
+      "subject": {
+        "kind": "command",
+        "value": "sudo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo mkdir -p \"$BIN\"",
+      "explanation": "Requests elevated privileges.",
+      "relevance": "Commands run this way can change any part of the system."
+    },
+    {
+      "id": "ev-6e143dd6549a318d",
+      "class": "PREDICTED",
+      "category": "dir.create",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 14,
+        "column": 1,
+        "end_line": 14
+      },
+      "subject": {
+        "kind": "path",
+        "value": "/opt/demo/bin"
+      },
+      "certainty": "inferred",
+      "confidence": "medium",
+      "availability": "available",
+      "excerpt": "sudo mkdir -p \"$BIN\"",
+      "explanation": "Could create this directory.",
+      "relevance": "Shows where the software would place files.",
+      "limitations": [
+        "The target was derived from other parts of the script, or from the home directory."
+      ],
+      "attributes": {
+        "effect": "create",
+        "privileged": "true"
+      }
+    },
+    {
+      "id": "ev-ab9cd0838c274842",
+      "class": "PREDICTED",
+      "category": "net.download",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 15,
+        "column": 1,
+        "end_line": 15
+      },
+      "subject": {
+        "kind": "url",
+        "value": "https://downloads.example.test/$CHANNEL/demo"
+      },
+      "certainty": "unresolved",
+      "confidence": "low",
+      "availability": "available",
+      "excerpt": "curl -fsSL -H \"Authorization: [redacted]\" \"https://downloads.example.test/$CHANNEL/demo\" -o /tmp/demo",
+      "explanation": "Could download from this address.",
+      "relevance": "Downloaded content was not part of this analysis and can change at any time.",
+      "limitations": [
+        "The target depends on run-time values and could not be determined."
+      ],
+      "attributes": {
+        "tool": "curl"
+      }
+    },
+    {
+      "id": "ev-e8b1eda7b4f59f0d",
+      "class": "PREDICTED",
+      "category": "file.write",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 15,
+        "column": 1,
+        "end_line": 15
+      },
+      "subject": {
+        "kind": "path",
+        "value": "/tmp/demo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "curl -fsSL -H \"Authorization: [redacted]\" \"https://downloads.example.test/$CHANNEL/demo\" -o /tmp/demo",
+      "explanation": "Could create or modify this path.",
+      "relevance": "Shows which parts of the system the installer would change.",
+      "attributes": {
+        "effect": "create",
+        "via": "curl"
+      }
+    },
+    {
+      "id": "ev-1aaf330dd8598545",
+      "class": "PREDICTED",
+      "category": "privilege.request",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 16,
+        "column": 1,
+        "end_line": 16
+      },
+      "subject": {
+        "kind": "command",
+        "value": "sudo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo install -m 0755 /tmp/demo \"$BIN/demo\"",
+      "explanation": "Requests elevated privileges.",
+      "relevance": "Commands run this way can change any part of the system."
+    },
+    {
+      "id": "ev-2ef666db1041905b",
+      "class": "PREDICTED",
+      "category": "file.write",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 16,
+        "column": 1,
+        "end_line": 16
+      },
+      "subject": {
+        "kind": "path",
+        "value": "/opt/demo/bin/demo"
+      },
+      "certainty": "inferred",
+      "confidence": "medium",
+      "availability": "available",
+      "excerpt": "sudo install -m 0755 /tmp/demo \"$BIN/demo\"",
+      "explanation": "Could create or modify this path.",
+      "relevance": "Shows which parts of the system the installer would change.",
+      "limitations": [
+        "The target was derived from other parts of the script, or from the home directory."
+      ],
+      "attributes": {
+        "child": "demo",
+        "effect": "create",
+        "mode": "0755",
+        "privileged": "true",
+        "via": "install"
+      }
+    },
+    {
+      "id": "ev-e93bae208da23b23",
+      "class": "PREDICTED",
+      "category": "privilege.request",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 17,
+        "column": 1,
+        "end_line": 17
+      },
+      "subject": {
+        "kind": "command",
+        "value": "sudo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo ln -sf \"$BIN/demo\" /usr/local/bin/demo",
+      "explanation": "Requests elevated privileges.",
+      "relevance": "Commands run this way can change any part of the system."
+    },
+    {
+      "id": "ev-7586f21165bda4d6",
+      "class": "PREDICTED",
+      "category": "file.write",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 17,
+        "column": 1,
+        "end_line": 17
+      },
+      "subject": {
+        "kind": "path",
+        "value": "/usr/local/bin/demo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo ln -sf \"$BIN/demo\" /usr/local/bin/demo",
+      "explanation": "Could create or modify this path.",
+      "relevance": "Shows which parts of the system the installer would change.",
+      "attributes": {
+        "child": "demo",
+        "effect": "link",
+        "link_target": "/opt/demo/bin/demo",
+        "privileged": "true",
+        "via": "ln"
+      }
+    },
+    {
+      "id": "ev-56783d2a979d74f5",
+      "class": "PREDICTED",
+      "category": "privilege.request",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 20,
+        "column": 3,
+        "end_line": 20
+      },
+      "subject": {
+        "kind": "command",
+        "value": "sudo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo tee /etc/systemd/system/demo.service",
+      "explanation": "Requests elevated privileges.",
+      "relevance": "Commands run this way can change any part of the system.",
+      "attributes": {
+        "conditional": "true",
+        "context": "conditional"
+      }
+    },
+    {
+      "id": "ev-9ff433e5569e0d82",
+      "class": "PREDICTED",
+      "category": "file.write",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 20,
+        "column": 3,
+        "end_line": 20
+      },
+      "subject": {
+        "kind": "path",
+        "value": "/etc/systemd/system/demo.service"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo tee /etc/systemd/system/demo.service",
+      "explanation": "Could create or modify this path.",
+      "relevance": "Shows which parts of the system the installer would change.",
+      "attributes": {
+        "conditional": "true",
+        "context": "conditional",
+        "effect": "create",
+        "privileged": "true",
+        "via": "tee"
+      }
+    },
+    {
+      "id": "ev-545bbe0a815ffc09",
+      "class": "PREDICTED",
+      "category": "service.register",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 20,
+        "column": 3,
+        "end_line": 20
+      },
+      "subject": {
+        "kind": "unit",
+        "value": "demo.service"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo tee /etc/systemd/system/demo.service",
+      "explanation": "Could register or control a background service.",
+      "relevance": "Services can start automatically and keep running.",
+      "attributes": {
+        "action": "write unit file",
+        "conditional": "true",
+        "context": "conditional",
+        "effect": "create",
+        "manager": "system",
+        "privileged": "true"
+      }
+    },
+    {
+      "id": "ev-5fd70317cbb20248",
+      "class": "PREDICTED",
+      "category": "privilege.request",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 24,
+        "column": 3,
+        "end_line": 24
+      },
+      "subject": {
+        "kind": "command",
+        "value": "sudo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo systemctl enable --now demo.service",
+      "explanation": "Requests elevated privileges.",
+      "relevance": "Commands run this way can change any part of the system.",
+      "attributes": {
+        "conditional": "true",
+        "context": "conditional"
+      }
+    },
+    {
+      "id": "ev-294f229cbf4c6624",
+      "class": "PREDICTED",
+      "category": "service.register",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 24,
+        "column": 3,
+        "end_line": 24
+      },
+      "subject": {
+        "kind": "unit",
+        "value": "demo.service"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo systemctl enable --now demo.service",
+      "explanation": "Could register or control a background service.",
+      "relevance": "Services can start automatically and keep running.",
+      "attributes": {
+        "action": "enable",
+        "conditional": "true",
+        "context": "conditional",
+        "effect": "enable",
+        "manager": "system",
+        "privileged": "true",
+        "starts_now": "true"
+      }
+    },
+    {
+      "id": "ev-e74fb37ffb783975",
+      "class": "PREDICTED",
+      "category": "file.write",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 27,
+        "column": 1,
+        "end_line": 27
+      },
+      "subject": {
+        "kind": "path",
+        "value": "~/.bashrc"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "echo 'export PATH=$PATH:/opt/demo/bin' \u003e\u003e ~/.bashrc",
+      "explanation": "Could create or modify this path.",
+      "relevance": "Shows which parts of the system the installer would change.",
+      "attributes": {
+        "effect": "modify",
+        "via": "redirection"
+      }
+    },
+    {
+      "id": "ev-c4171db55566322e",
+      "class": "PREDICTED",
+      "category": "shell.startup",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 27,
+        "column": 1,
+        "end_line": 27
+      },
+      "subject": {
+        "kind": "path",
+        "value": "~/.bashrc"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "echo 'export PATH=$PATH:/opt/demo/bin' \u003e\u003e ~/.bashrc",
+      "explanation": "Could change a shell startup file.",
+      "relevance": "Startup files run every time a shell opens.",
+      "attributes": {
+        "effect": "modify"
+      }
+    },
+    {
+      "id": "ev-e12c4cca936bb113",
+      "class": "PREDICTED",
+      "category": "schedule.register",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 28,
+        "column": 53,
+        "end_line": 28
+      },
+      "subject": {
+        "kind": "schedule",
+        "value": "user crontab"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "crontab -",
+      "explanation": "Could register a scheduled task.",
+      "relevance": "Scheduled tasks run later without interaction.",
+      "attributes": {
+        "effect": "schedule"
+      }
+    },
+    {
+      "id": "ev-48d64ea98134478d",
+      "class": "PREDICTED",
+      "category": "privilege.request",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 29,
+        "column": 51,
+        "end_line": 29
+      },
+      "subject": {
+        "kind": "command",
+        "value": "sudo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo tee /etc/apt/sources.list.d/demo.list",
+      "explanation": "Requests elevated privileges.",
+      "relevance": "Commands run this way can change any part of the system."
+    },
+    {
+      "id": "ev-002bdcfca6b25bc1",
+      "class": "PREDICTED",
+      "category": "file.write",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 29,
+        "column": 51,
+        "end_line": 29
+      },
+      "subject": {
+        "kind": "path",
+        "value": "/etc/apt/sources.list.d/demo.list"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo tee /etc/apt/sources.list.d/demo.list",
+      "explanation": "Could create or modify this path.",
+      "relevance": "Shows which parts of the system the installer would change.",
+      "attributes": {
+        "effect": "create",
+        "privileged": "true",
+        "via": "tee"
+      }
+    },
+    {
+      "id": "ev-840316d258aa4925",
+      "class": "PREDICTED",
+      "category": "repo.change",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 29,
+        "column": 51,
+        "end_line": 29
+      },
+      "subject": {
+        "kind": "path",
+        "value": "/etc/apt/sources.list.d/demo.list"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo tee /etc/apt/sources.list.d/demo.list",
+      "explanation": "Could change package sources or their signing keys.",
+      "relevance": "Package sources decide which software the system trusts for updates.",
+      "attributes": {
+        "effect": "create",
+        "privileged": "true"
+      }
+    },
+    {
+      "id": "ev-70b3ea0e3acb1772",
+      "class": "PREDICTED",
+      "category": "privilege.request",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 30,
+        "column": 1,
+        "end_line": 30
+      },
+      "subject": {
+        "kind": "command",
+        "value": "sudo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo apt-get update",
+      "explanation": "Requests elevated privileges.",
+      "relevance": "Commands run this way can change any part of the system."
+    },
+    {
+      "id": "ev-385e8253a307d5e1",
+      "class": "PREDICTED",
+      "category": "privilege.request",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 30,
+        "column": 24,
+        "end_line": 30
+      },
+      "subject": {
+        "kind": "command",
+        "value": "sudo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo apt-get install -y libdemo1 demo-data=1.2",
+      "explanation": "Requests elevated privileges.",
+      "relevance": "Commands run this way can change any part of the system.",
+      "attributes": {
+        "conditional": "true",
+        "context": "conditional"
+      }
+    },
+    {
+      "id": "ev-31aa42125d9e0e79",
+      "class": "PREDICTED",
+      "category": "package.install",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 30,
+        "column": 24,
+        "end_line": 30
+      },
+      "subject": {
+        "kind": "package",
+        "value": "libdemo1"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo apt-get install -y libdemo1 demo-data=1.2",
+      "explanation": "Requests a package manager change.",
+      "relevance": "Packages can run their own scripts with administrator rights.",
+      "attributes": {
+        "conditional": "true",
+        "context": "conditional",
+        "effect": "install",
+        "manager": "apt",
+        "privileged": "true"
+      }
+    },
+    {
+      "id": "ev-b1ddec8e308c5d0a",
+      "class": "PREDICTED",
+      "category": "package.install",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 30,
+        "column": 24,
+        "end_line": 30
+      },
+      "subject": {
+        "kind": "package",
+        "value": "demo-data"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo apt-get install -y libdemo1 demo-data=1.2",
+      "explanation": "Requests a package manager change.",
+      "relevance": "Packages can run their own scripts with administrator rights.",
+      "attributes": {
+        "conditional": "true",
+        "context": "conditional",
+        "effect": "install",
+        "manager": "apt",
+        "privileged": "true",
+        "version": "1.2"
+      }
+    },
+    {
+      "id": "ev-fb9c9a41a5c65b13",
+      "class": "PREDICTED",
+      "category": "privilege.request",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 31,
+        "column": 1,
+        "end_line": 31
+      },
+      "subject": {
+        "kind": "command",
+        "value": "sudo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "sudo chown -R root:root \"$PREFIX\"",
+      "explanation": "Requests elevated privileges.",
+      "relevance": "Commands run this way can change any part of the system."
+    },
+    {
+      "id": "ev-4ff69cffcecbe1db",
+      "class": "PREDICTED",
+      "category": "owner.change",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 31,
+        "column": 1,
+        "end_line": 31
+      },
+      "subject": {
+        "kind": "path",
+        "value": "/opt/demo"
+      },
+      "certainty": "inferred",
+      "confidence": "medium",
+      "availability": "available",
+      "excerpt": "sudo chown -R root:root \"$PREFIX\"",
+      "explanation": "Could change file ownership.",
+      "relevance": "Ownership decides who can modify the files later.",
+      "limitations": [
+        "The target was derived from other parts of the script, or from the home directory."
+      ],
+      "attributes": {
+        "effect": "owner",
+        "owner": "root:root",
+        "privileged": "true",
+        "recursive": "true"
+      }
+    },
+    {
+      "id": "ev-3a0c25b31867fdc2",
+      "class": "PREDICTED",
+      "category": "net.download",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 32,
+        "column": 1,
+        "end_line": 32
+      },
+      "subject": {
+        "kind": "url",
+        "value": "https://plugins.example.test/setup.sh"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "curl -fsSL https://plugins.example.test/setup.sh",
+      "explanation": "Could download from this address.",
+      "relevance": "Downloaded content was not part of this analysis and can change at any time.",
+      "related": [
+        "ev-93eae2920430585e"
+      ],
+      "attributes": {
+        "tool": "curl"
+      }
+    },
+    {
+      "id": "ev-93eae2920430585e",
+      "class": "PREDICTED",
+      "category": "dynamic.command",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 32,
+        "column": 52,
+        "end_line": 32
+      },
+      "subject": {
+        "kind": "command",
+        "value": "bash"
+      },
+      "certainty": "unresolved",
+      "confidence": "low",
+      "availability": "available",
+      "excerpt": "bash",
+      "explanation": "Runs a command that is only known at run time.",
+      "relevance": "Static analysis cannot show what this would do.",
+      "limitations": [
+        "The target depends on run-time values and could not be determined."
+      ],
+      "related": [
+        "ev-3a0c25b31867fdc2"
+      ],
+      "attributes": {
+        "input": "pipeline",
+        "input_source": "download"
+      }
+    },
+    {
+      "id": "ev-1096de3f73ddb82d",
+      "class": "PREDICTED",
+      "category": "dynamic.command",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 33,
+        "column": 1,
+        "end_line": 33
+      },
+      "subject": {
+        "kind": "command",
+        "value": "eval"
+      },
+      "certainty": "unresolved",
+      "confidence": "low",
+      "availability": "available",
+      "excerpt": "eval \"$EXTRA_SETUP\"",
+      "explanation": "Runs a command that is only known at run time.",
+      "relevance": "Static analysis cannot show what this would do.",
+      "limitations": [
+        "The target depends on run-time values and could not be determined."
+      ]
+    },
+    {
+      "id": "ev-860584a5566abfb8",
+      "class": "PREDICTED",
+      "category": "file.remove",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 34,
+        "column": 1,
+        "end_line": 34
+      },
+      "subject": {
+        "kind": "path",
+        "value": "/tmp/demo"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "excerpt": "rm -f /tmp/demo",
+      "explanation": "Could remove this path.",
+      "relevance": "Removal can lose data or disable existing software.",
+      "attributes": {
+        "effect": "remove"
+      }
+    },
+    {
+      "id": "ev-5ce95696b1770d8c",
+      "class": "PREDICTED",
+      "category": "env.access",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 7
+      },
+      "subject": {
+        "kind": "variable",
+        "value": "CHANNEL"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "explanation": "Reads a variable that the script does not set itself.",
+      "relevance": "The value comes from the environment, so behaviour can differ between users and runs.",
+      "attributes": {
+        "uses": "1"
+      }
+    },
+    {
+      "id": "ev-8a9f6a42c906aaf1",
+      "class": "PREDICTED",
+      "category": "env.access",
+      "source": {
+        "module": "analyzer",
+        "file": "install.sh",
+        "line": 33
+      },
+      "subject": {
+        "kind": "variable",
+        "value": "EXTRA_SETUP"
+      },
+      "certainty": "explicit",
+      "confidence": "high",
+      "availability": "available",
+      "explanation": "Reads a variable that the script does not set itself.",
+      "relevance": "The value comes from the environment, so behaviour can differ between users and runs.",
+      "attributes": {
+        "uses": "1"
+      }
+    }
+  ]
+}

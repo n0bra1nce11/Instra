@@ -1,0 +1,156 @@
+@import 'tailwindcss';
+
+/* Evidence ledger: paper-like surfaces, thin rules, and one left edge per
+   evidence class. The edge style repeats the class name, so colour is never the
+   only signal. */
+:root {
+  color-scheme: light;
+  --paper: #f7f8f6;
+  --surface: #ffffff;
+  --sunk: #eef1ed;
+  --ink: #18211e;
+  --muted: #53605b;
+  --line: #d3dad5;
+  --strong-line: #7d8a84;
+  --accent: #0b5d56;
+  --accent-ink: #ffffff;
+  --focus: #0b5d56;
+  --declared: #3d4fa3;
+  --predicted: #8a4b08;
+  --observed: #0b5d56;
+  --correlated: #7a3277;
+  --unknown: #55605b;
+  --issue: #a3201d;
+  --review: #8a4b08;
+  --info: #3d4fa3;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --paper: #101513;
+  --surface: #171e1b;
+  --sunk: #1f2824;
+  --ink: #e6ece8;
+  --muted: #a5b2ac;
+  --line: #2f3a35;
+  --strong-line: #7f8d86;
+  --accent: #5fc4b6;
+  --accent-ink: #0c1a17;
+  --focus: #8fe0d4;
+  --declared: #a9b8ff;
+  --predicted: #f0b36b;
+  --observed: #6fd0c2;
+  --correlated: #e2a3de;
+  --unknown: #b4beb9;
+  --issue: #ff9d94;
+  --review: #f0b36b;
+  --info: #a9b8ff;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-sunk: var(--sunk);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-strong-line: var(--strong-line);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-declared: var(--declared);
+  --color-predicted: var(--predicted);
+  --color-observed: var(--observed);
+  --color-correlated: var(--correlated);
+  --color-unknown: var(--unknown);
+  --color-issue: var(--issue);
+  --color-review: var(--review);
+  --color-info: var(--info);
+  --font-sans:
+    ui-sans-serif, 'Inter', 'Cantarell', 'Noto Sans', 'DejaVu Sans', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace;
+}
+
+@layer base {
+  html {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  h1 {
+    @apply text-2xl font-semibold tracking-tight text-balance;
+  }
+  h2 {
+    @apply text-base font-semibold;
+  }
+  h3 {
+    @apply text-sm font-semibold;
+  }
+  a {
+    @apply text-accent underline decoration-1 underline-offset-2 hover:decoration-2;
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+  code,
+  .mono {
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    overflow-wrap: anywhere;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex min-h-9 items-center justify-center gap-2 rounded border border-strong-line bg-surface px-3 py-1.5 text-sm font-medium text-ink no-underline hover:bg-sunk disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .btn-primary {
+    @apply border-accent bg-accent text-accent-ink hover:bg-accent hover:brightness-110;
+  }
+  .btn-danger {
+    @apply border-issue text-issue;
+  }
+  .field {
+    @apply min-h-9 w-full rounded border border-strong-line bg-surface px-2.5 py-1.5 text-sm text-ink;
+  }
+  .label {
+    @apply mb-1 block text-sm font-medium;
+  }
+  .hint {
+    @apply text-sm text-muted;
+  }
+  .sheet {
+    @apply rounded border border-line bg-surface;
+  }
+  .edge-DECLARED {
+    border-left: 4px solid var(--declared);
+  }
+  .edge-PREDICTED {
+    border-left: 4px dashed var(--predicted);
+  }
+  .edge-OBSERVED {
+    border-left: 4px solid var(--observed);
+  }
+  .edge-CORRELATED {
+    border-left: 6px double var(--correlated);
+  }
+  .edge-UNKNOWN {
+    border-left: 4px dotted var(--unknown);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
