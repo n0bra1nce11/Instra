@@ -140,6 +140,20 @@ describe('inspect', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('malformed package')
   })
 
+  it.each([
+    [512, 'larger than the limit of 512 MiB. To raise it, set max_package_mib'],
+    [4096, 'takes files up to 1.0 GiB. Use "instra inspect" in a terminal'],
+  ])('refuses a file over the limit of %i MiB before sending it', async (mib, message) => {
+    const calls = serve({ 'GET settings': { config: { inspect: { max_package_mib: mib } } } })
+    open('/inspect')
+    const big = new File(['x'], 'big.deb')
+    Object.defineProperty(big, 'size', { value: Math.min(mib, 1024) * 1024 * 1024 + 1 })
+    await userEvent.upload(await screen.findByLabelText(/Choose a shell script/), big)
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.getByRole('button', { name: 'Inspect without running' })).toBeDisabled()
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
   it('refuses an empty file before sending it', async () => {
     const calls = serve({})
     open('/inspect')

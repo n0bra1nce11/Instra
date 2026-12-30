@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The workspace says that a file is over the size limit, and how to raise it, instead of
+  "Instra is not answering".
+
 ## 1.0.0
 
 First release.
