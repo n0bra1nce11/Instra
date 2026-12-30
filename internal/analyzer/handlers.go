@@ -444,6 +444,7 @@ func elevate(short, long string) wrapper {
 
 func switchUser(w *walker, name string, args []word, sc scope, from int) {
 	f, rest := options(args, "cugGsw", "command user group shell supp-group whitelist-environment", false)
+	sc.bash = true // the user's own shell, of which Bash understands most
 	at := attrs{}
 	if u, ok := f.get("u", "user"); ok {
 		at["user"] = clean(u.text)
@@ -491,7 +492,7 @@ func shell(w *walker, name string, args []word, sc scope, from int) {
 		w.known = true // -n only checks the syntax
 		return
 	}
-	sc.bash = name == "bash" || name == "zsh" || name == "ksh"
+	sc.bash = sc.bash && name == "sh" || name == "bash" || name == "zsh" || name == "ksh"
 	w.newShell(sc, func(sc scope) {
 		switch {
 		case f.has("c"):
@@ -563,6 +564,9 @@ func findCmd(w *walker, _ string, args []word, sc scope, from int) {
 			for _, r := range roots[:min(len(roots), 16)] {
 				if w.stop() {
 					return
+				}
+				if n := end - i; n > 256 { // the arguments are copied for each place
+					w.spend(64 * n)
 				}
 				inner := make([]word, 0, end-i)
 				for _, a := range args[i+1 : end] {
@@ -790,6 +794,12 @@ func extractTar(w *walker, _ string, args []word, sc scope) {
 	dir, ok := f.get("C", "directory")
 	if !ok {
 		dir = word{text: ".", cert: evidence.Explicit}
+	}
+	if top, has := f.get("one-top-level"); has && top.text != "" {
+		if strings.HasPrefix(top.text, "/") {
+			ok = false
+		}
+		dir = inDir(dir, ok, top)
 	}
 	w.write(dir, sc, attrs{"effect": "create", "via": "tar", "recursive": "true"})
 }

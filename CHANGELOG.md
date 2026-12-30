@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0
 
-First version.
+First release.
 
 - Static inspection of shell scripts and Debian packages, without running or
   unpacking them.
@@ -11,3 +11,12 @@ First version.
 - Declarative rules, with support for custom rule files.
 - Reports in JSON, HTML and Markdown.
 - Command line and local web workspace in one executable.
+
+Compared with the development builds before this release:
+
+- The script analyser was largely rewritten after an audit; see
+  [docs/REMEDIATION_REVIEW.md](docs/REMEDIATION_REVIEW.md).
+- Assessments say how much of a script was understood, and `--strict` uses it.
+- Assessments made with development builds can contain credentials from inspected
+  scripts. They are not changed; the remediation review says what to do.
+- Deleted data is overwritten in the database.

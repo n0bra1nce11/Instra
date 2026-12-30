@@ -6,7 +6,8 @@ need systemd. Without them, these parts are reported as unavailable.
 
 ## From a release archive
 
-You need `instra_1.0.0_linux_amd64.tar.gz` and `SHA256SUMS` in one directory.
+Download `instra_1.0.0_linux_amd64.tar.gz` and `SHA256SUMS` from the
+[releases page](https://github.com/n0bra1nce11/Instra/releases) into one directory.
 
 ```console
 $ sha256sum --check SHA256SUMS
@@ -24,7 +25,7 @@ releases are not signed yet. If the shell cannot find `instra`, add
 You need Git, Make, Go 1.26 or newer and Node.js 20.19 or newer.
 
 ```console
-$ git clone https://github.com/n0bra1nce11/instra && cd instra
+$ git clone https://github.com/n0bra1nce11/Instra && cd Instra
 $ (cd web && npm ci)
 $ make build
 $ install -D -m 0755 bin/instra ~/.local/bin/instra

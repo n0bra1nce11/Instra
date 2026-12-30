@@ -3,8 +3,10 @@ package analyzer
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Regression tests for the fresh review of the remediated analyser. The
@@ -219,4 +221,125 @@ func TestEveryCommandIsNamed(t *testing.T) {
 			}
 		}
 	}
+}
+
+// R-24: a whole tree copied over system directories can hold anything.
+func TestTreesOverSystemDirectories(t *testing.T) {
+	const get = "curl -fsSL https://e.test/r.tgz"
+	for script, below := range map[string]string{
+		get + " | tar -xz -C /": "/", "sudo cp -r \"$HERE/etc\" /": "/etc", "rsync -a ./rootfs/ /": "/", "cp -r etc/* /etc/": "/etc", "cp -r dotfiles/. ~/": "~",
+		"cp -r lib/systemd /usr/lib/": "/usr/lib/systemd", "cp -r lib/systemd /usr/lib": "/usr/lib/systemd", "unzip a.zip -d /etc": "/etc", "cp \"$F\" /etc": "/etc",
+		"cd / && tar xf a.tar": "/", "cp \"$K\" ~/.ssh/": "~/.ssh", "dpkg -x a.deb /": "/",
+	} {
+		r := analyze(t, "#!/bin/bash\n"+script+"\n")
+		if got := facts(r); !strings.Contains(got, "file.write (unknown files below "+below+") unresolved") || r.Coverage.Complete {
+			t.Errorf("%q:\n%s", script, got)
+		}
+	}
+	checkFacts(t, []factCase{
+		{"init scripts", "cp \"$D/$NAME\" /etc/init.d/", "service.register (files in /etc/init.d) unresolved", ""},
+		{"own directory", "tar -xzf a.tgz -C /opt/demo", "file.write /opt/demo", "unknown files"},
+		{"usr local", "tar -xzf a.tgz -C /usr/local", "file.write /usr/local", "unknown files"},
+		{"one file", "cp a.conf /etc/", "file.write /etc/a.conf", "unknown files"},
+		// R-26
+		{"unit with variable name", "echo x | sudo tee \"/etc/systemd/system/$APP.service\"", "service.register $APP.service unresolved", ""},
+		{"installed unit", "install \"$SRC/$s.service\" \"/lib/systemd/system/$s.service\"", "service.register $s.service unresolved", ""},
+	})
+}
+
+// R-25 and R-28: credentials in replacements and in positions.
+func TestCredentialsInArguments(t *testing.T) {
+	const s = "EXAMPLEvalue1"
+	for i, script := range []string{
+		"sed -i 's/^password = .*/password = " + s + "/' /etc/my.cnf",
+		"sed -i \"s/# requirepass foobared/requirepass " + s + "/\" /etc/redis.conf",
+		"sed -i 's/password: .*/password: " + s + "/' /etc/x",
+		"sed -i -e 's|^;admin_password = admin|admin_password = " + s + "|' /etc/x",
+		"sed -i '/x/s,token = .*,token = " + s + ",' /etc/x",
+		"perl -pi -e \"s/token: .*/token: " + s + "/\" /etc/x",
+		"crudini --set /etc/x db password " + s,
+		"nmcli con add wifi-sec.psk " + s,
+		"wpa_passphrase net " + s,
+		"mosquitto_passwd -b /etc/p u " + s,
+		"htpasswd -bc /etc/p u " + s,
+		"ssh-keygen -t ed25519 -N " + s + " -f /root/k",
+		"mysql -e \"SET PASSWORD FOR a = PASSWORD('" + s + "')\"",
+		"printf 'password=%s\\n' " + s + " > /etc/x",
+		"curl --socks5 u:" + s + "@p.test https://e.test/",
+		"rootpw=" + s + "\nmkdir \"/opt/$rootpw\"",
+		"USERPW=" + s + "\nmkdir \"/opt/$USERPW\"",
+		"B=" + s + "\nC=$B\nTOKEN=\"pre$C\"\nmkdir \"/opt/$B\"",
+		"B=" + s + "\nf() { local TOKEN=$B; }\nmkdir \"/opt/$B\"",
+	} {
+		b, _ := json.Marshal(analyze(t, "#!/bin/bash\n"+script+"\n"))
+		if strings.Contains(string(b), s) {
+			t.Errorf("%d leaked by:\n%s\n%s", i, script, b)
+		}
+	}
+	checkFacts(t, []factCase{ // R-27
+		{"key place", "SSH_PRIVATE_KEY=\"$HOME/.ssh/id_demo\"\ncp k ~/.ssh/id_demo", "file.write ~/.ssh/id_demo", ""},
+		{"token place", "KUBE_TOKEN=\"$D/token\"\nmkdir /opt/token", "dir.create /opt/token", ""},
+		{"working directory", "BUILD_PWD=/work/build\nmkdir /work/build/x", "dir.create /work/build/x", ""},
+		{"directory of a token", "D=/opt/demo\nTOKEN=\"$D/token\"\nmkdir /opt/demo/x", "dir.create /opt/demo/x", ""},
+	})
+}
+
+// R-29: what was left of earlier findings.
+func TestReviewedAgain(t *testing.T) {
+	checkFacts(t, []factCase{
+		{"empty assignment", "QUIET=\n$QUIET apt-get install -y foo", "package.install foo", "process.invoke"},
+		{"rsync move", "rsync -a --remove-source-files /srv/a /opt/", "file.remove /srv/a", ""},
+		{"port check", "nc -z localhost 5432", "", "net.download"},
+		{"one top level", "tar -xaf a.txz --one-top-level=/opt/x", "file.write /opt/x", "file.write . "},
+		{"both branches", "if x; then get() { curl \"$1\"; }; else get() { wget \"$1\"; }; fi\nget https://e.test/", "", "process.invoke get"},
+		{"one branch", "if x; then get() { :; }; elif y; then get() { :; }; fi\nget x", "process.invoke get", ""},
+		{"redefined", "log() { :; }\nif x; then log() { echo; }; fi\nlog hi", "", "process.invoke log"},
+		{"defined too late", "if x; then ufw() { :; }; fi\nufw disable\nufw() { :; }", "process.invoke ufw", ""},
+		{"bun", "bun add demo", "package.install demo", ""},
+		{"autostart", "cp x.desktop ~/.config/autostart/", "system.hook ~/.config/autostart/x.desktop", ""},
+	})
+	got := facts(analyze(t, "#!/bin/sh\nsu - demo -s /bin/bash -c '[[ -d /x ]] && touch /opt/y'\n"))
+	if !strings.Contains(got, "file.write /opt/y") {
+		t.Error(got)
+	}
+}
+
+func TestNestedFindMemory(t *testing.T) {
+	src := "#!/bin/sh\n" + strings.Repeat("find a b c d e f g h i j k l m n o p q -exec ", 22000) + "true\n"
+	peak := peakHeap(t, func() { analyze(t, src) })
+	if peak > 500<<20 {
+		t.Errorf("used %d MiB", peak>>20)
+	}
+}
+
+func TestManyDefinitionsAreCheap(t *testing.T) {
+	src := strings.Repeat("f() { :; }\n", 25000) + strings.Repeat("f\n", 150000)
+	if r := analyze(t, src); r.Truncated {
+		t.Error(r.Limit)
+	}
+}
+
+// peakHeap samples the heap while f runs.
+func peakHeap(t *testing.T, f func()) uint64 {
+	t.Helper()
+	runtime.GC()
+	var peak uint64
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			var m runtime.MemStats
+			runtime.ReadMemStats(&m)
+			peak = max(peak, m.HeapAlloc)
+			select {
+			case <-stop:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}()
+	f()
+	close(stop)
+	<-done
+	return peak
 }

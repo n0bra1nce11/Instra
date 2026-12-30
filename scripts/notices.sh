@@ -16,7 +16,7 @@ add() { # NAME DIRECTORY
   # Distribution packages of Go leave out the licence. The text of x/sys is the same.
   add "Go standard library and runtime, $(go env GOVERSION)" "$(go list -m -f '{{.Dir}}' golang.org/x/sys)"
   go version -m bin/instra | awk '$1=="dep"{print $2, $3}' | while read -r m v; do add "$m $v" "$(go list -m -f '{{.Dir}}' "$m")"; done
-  (cd web && npm ls --omit=dev --all --parseable --long) | awk -F: 'NR>1 && NF{print $2, $1}' | sort -u | while read -r n d; do add "$n" "$d"; done
+  (cd web && npm ls --omit=dev --all --parseable --long) | awk -F: 'NR>1 && NF{print $2, $1}' | LC_ALL=C sort -u | while read -r n d; do add "$n" "$d"; done
   # A build tool, but its base styles are part of the stylesheet.
   add "tailwindcss@$(node -p "require('./web/node_modules/tailwindcss/package.json').version")" web/node_modules/tailwindcss
 } >"$out.new"

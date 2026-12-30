@@ -34,7 +34,7 @@ func sensitiveName(n string) bool {
 		}
 	}
 	for _, s := range secretEndings {
-		if n == s && s != "PWD" && s != "AUTH" || strings.HasSuffix(n, "_"+s) {
+		if n == s && s != "PWD" && s != "AUTH" || strings.HasSuffix(n, "_"+s) || s == "PW" && strings.HasSuffix(n, s) {
 			return true
 		}
 	}
@@ -44,12 +44,18 @@ func sensitiveName(n string) bool {
 // locates reports whether a sensitive-looking name holds the place of a secret
 // instead of the secret itself.
 func locates(name, value string) bool {
-	return systemPath.MatchString(value) || notSecret(name)
+	return systemPath.MatchString(value) || notSecret(name) || strings.HasSuffix(strings.ToUpper(name), "PWD") && plainPath.MatchString(value)
 }
 
 // systemPath matches paths in well-known directories. A random value can start
 // with a slash too, so nothing less is taken for a path.
 var systemPath = regexp.MustCompile(`^(?:~|/(?:etc|run|var|tmp|home|root|opt|usr|srv|dev|mnt|media|boot|proc|sys|lib))(?:/[A-Za-z0-9._@-]{1,64})+/?$`)
+
+// plainPath matches any path of ordinary characters with two parts or more.
+var plainPath = regexp.MustCompile(`^(?:/[A-Za-z0-9._@-]{1,64}){2,}/?$`)
+
+// relativePart matches the rest of a path after a variable.
+var relativePart = regexp.MustCompile(`^(?:/[A-Za-z0-9._@-]{1,64})+/?$`)
 
 // notSecret reports option and variable names that mention a credential but do
 // not carry one.
@@ -90,10 +96,10 @@ func (w *walker) userSecret(v string) {
 // credentialLetters lists short options whose value is a credential.
 //
 // valueLetters lists all short options of these tools that take a value.
-var valueLetters = map[string]string{"sshpass": "fdepP", "unzip": "dxP", "zip": "bniPt", "curl": curlSpec.short,
+var valueLetters = map[string]string{"ssh-keygen": "bCDEFfGIJKmMNnOPRrstVWwYZz", "sshpass": "fdepP", "unzip": "dxP", "zip": "bniPt", "curl": curlSpec.short,
 	"useradd": "bcdefgGkKpRPsuZ", "usermod": "cdefgGlpRPsuvVwWZ", "groupadd": "gKpRPU", "groupmod": "gnpRPU"}
 
-var credentialLetters = map[string]string{"sshpass": "p", "useradd": "p", "usermod": "p", "groupadd": "p", "groupmod": "p", "unzip": "P", "zip": "P", "curl": "uUbEx"}
+var credentialLetters = map[string]string{"sshpass": "p", "useradd": "p", "usermod": "p", "groupadd": "p", "groupmod": "p", "ssh-keygen": "N", "unzip": "P", "zip": "P", "curl": "uUbEx"}
 
 // cookies remembers the values in "name=value; name=value".
 func (w *walker) cookies(v string) {
@@ -116,8 +122,50 @@ func (w *walker) userinfo(v string) {
 	}
 }
 
+// credentialFormat matches the format of printf that writes a credential.
+var credentialFormat = regexp.MustCompile(`(?i)(?:pass(?:word|wd)?|secret|token|key|pw)["']?\s*[=: ]\s*["']?%s`)
+
+var substitution = regexp.MustCompile(`(?:^|[^A-Za-z\\])s([^\w\s\\])`)
+
+// replacements looks at the parts of "s/old/new/" one by one. Read as a whole,
+// the name of a setting in one part can hide the value in the other.
+func (w *walker) replacements(program string) {
+	seen := map[string]bool{}
+	for _, m := range substitution.FindAllStringSubmatch(program, 32) {
+		d := m[1]
+		if seen[d] {
+			continue
+		}
+		seen[d] = true
+		for i, part := range strings.Split(strings.ReplaceAll(program, `\`+d, "\x00"), d) {
+			if i > 256 {
+				break
+			}
+			w.notePatterns(strings.ReplaceAll(part, "\x00", `\`+d))
+		}
+	}
+}
+
 // noteLetters remembers credentials given with a short option.
 func (w *walker) noteLetters(name string, args []word) {
+	bundled := func(l string) bool {
+		return slices.ContainsFunc(args, func(a word) bool {
+			return len(a.text) > 1 && a.text[0] == '-' && a.text[1] != '-' && strings.Contains(a.text, l)
+		})
+	}
+	switch {
+	case len(args) < 2:
+	case name == "wpa_passphrase", (name == "mosquitto_passwd" || name == "htpasswd") && bundled("b"):
+		w.secret(args[len(args)-1].text)
+	case name == "printf" && credentialFormat.MatchString(args[0].text):
+		for _, a := range args[1:] {
+			w.secret(a.text)
+		}
+	case name == "sed" || name == "gsed" || name == "perl" || name == "awk":
+		for _, a := range args {
+			w.replacements(a.text)
+		}
+	}
 	letters := credentialLetters[name]
 	if letters == "" {
 		return
@@ -173,36 +221,53 @@ func (w *walker) noteSecrets(args []word) {
 			if name, v, _ := strings.Cut(val, ":"); strings.EqualFold(name, "cookie") {
 				w.cookies(v)
 			}
-		case strings.HasSuffix(opt, "proxy"):
+		case strings.HasSuffix(opt, "proxy") || strings.HasPrefix(opt, "socks"):
 			w.userinfo(val)
 		case !a.resolved() && strings.HasPrefix(val, "$"): // a variable, not a value
 		case (sensitiveName(opt) || opt == "pass" || opt == "password") && !locates(opt, val):
 			w.secret(val)
 		}
-		// Whatever a pattern removes from this argument must not appear alone.
-		if red := sanitize.Redact(t); red != t && strings.Count(red, sanitize.Marker) == 1 {
-			before, after, _ := strings.Cut(red, sanitize.Marker)
-			if strings.HasPrefix(t, before) && strings.HasSuffix(t, after) && len(before)+len(after) < len(t) {
-				v := strings.Trim(t[len(before):len(t)-len(after)], `"'`)
-				if systemPath.MatchString(v) {
-					continue // the place of a credential
-				}
-				w.secret(v)
-				w.userSecret(v)
-				if f := strings.Fields(v); len(f) == 2 { // Authorization: Basic value
-					w.secret(f[1])
-				}
-			}
+		if !isOpt && i+1 < len(args) && len(t) < 128 && args[i+1].resolved() && positional.MatchString(t) && !locates(t, args[i+1].text) {
+			w.secret(args[i+1].text)
 		}
+		w.notePatterns(t)
+	}
+}
+
+// positional matches the name of a setting whose value is the next argument.
+var positional = regexp.MustCompile(`(?i)^(?:[a-z0-9_.-]*[_.-])?(?:password|passwd|psk)$`)
+
+// notePatterns remembers what a pattern removes from t, because it must not
+// appear anywhere else either.
+func (w *walker) notePatterns(t string) {
+	red := sanitize.Redact(t)
+	if red == t || strings.Count(red, sanitize.Marker) != 1 {
+		return
+	}
+	before, after, _ := strings.Cut(red, sanitize.Marker)
+	if !strings.HasPrefix(t, before) || !strings.HasSuffix(t, after) || len(before)+len(after) >= len(t) {
+		return
+	}
+	v := strings.Trim(t[len(before):len(t)-len(after)], `"'`)
+	if systemPath.MatchString(v) {
+		return // the place of a credential
+	}
+	w.secret(v)
+	w.userSecret(v)
+	if f := strings.Fields(v); len(f) == 2 { // Authorization: Basic value
+		w.secret(f[1])
 	}
 }
 
 // noteAssignment remembers the literal value of a variable that is named like
 // a credential, wherever in the script it is set.
 func (u *unit) noteAssignment(a *syntax.Assign) {
-	if a.Name == nil || !sensitiveName(a.Name.Value) {
-		return
+	if a.Name != nil && sensitiveName(a.Name.Value) {
+		u.noteValues(a)
 	}
+}
+
+func (u *unit) noteValues(a *syntax.Assign) {
 	var words []*syntax.Word
 	if a.Value != nil {
 		words = append(words, a.Value)
@@ -221,17 +286,52 @@ func (u *unit) noteAssignment(a *syntax.Assign) {
 			}
 			continue
 		}
+		path := false
+		var parts, names []string
 		syntax.Walk(x, func(n syntax.Node) bool { // literal parts around variables
 			switch n := n.(type) {
 			case *syntax.Lit:
-				u.secrets = append(u.secrets, n.Value)
+				parts = append(parts, n.Value)
 			case *syntax.SglQuoted:
-				u.secrets = append(u.secrets, n.Value)
-			case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp:
+				parts = append(parts, n.Value)
+			case *syntax.ParamExp:
+				if n.Param != nil {
+					names = append(names, n.Param.Value)
+				}
+				return false
+			case *syntax.CmdSubst, *syntax.ProcSubst, *syntax.ArithmExp:
 				return false
 			}
 			return true
 		})
+		for _, p := range parts {
+			path = path || relativePart.MatchString(p) || strings.HasSuffix(p, "/")
+		}
+		if path && len(names) > 0 {
+			continue // "$DIR/token" is a place
+		}
+		u.secrets = append(u.secrets, parts...)
+		for _, n := range names {
+			u.tainted[n] = true
+		}
+	}
+}
+
+// followSecrets remembers the values of variables that credentials are made of.
+func (u *unit) followSecrets() {
+	for range 8 {
+		before := len(u.tainted)
+		if before == 0 {
+			return
+		}
+		for _, a := range u.assigns {
+			if a.Name != nil && u.tainted[a.Name.Value] {
+				u.noteValues(a)
+			}
+		}
+		if len(u.tainted) == before {
+			return
+		}
 	}
 }
 

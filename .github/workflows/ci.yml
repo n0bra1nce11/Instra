@@ -34,7 +34,7 @@ jobs:
           git clone --quiet . "$RUNNER_TEMP/second"
           cd "$RUNNER_TEMP/second"
           (cd web && npm ci)
-          make release
+          GOCACHE="$RUNNER_TEMP/gocache" make release # nothing is reused
           cmp dist/SHA256SUMS "$RUNNER_TEMP/first"
       - run: make smoke
       - name: Browser tests

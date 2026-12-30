@@ -23,10 +23,14 @@ type input struct {
 
 // function is what is known about a shell function.
 type function struct {
-	cd      bool     // calling it may change the directory
-	defined bool     // its definition has been passed
-	certain bool     // no definition is conditional or in a subshell, and none is removed
-	owners  []string // functions that contain a definition; "" is the script itself
+	cd      bool // calling it may change the directory
+	passed  bool // a definition has been passed
+	defined bool // a definition that certainly applies has been passed
+	certain bool // there is a definition that certainly applies
+	removed bool // the script removes it somewhere
+	// owners holds the tags of the functions that contain such a definition;
+	// "" is the script itself.
+	owners  map[string]bool
 	readers []int
 }
 
@@ -234,6 +238,10 @@ var (
 // analysed; what matters is whether the script itself determines it.
 func interpret(w *walker, name string, args []word, sc scope, from int) {
 	base := strings.TrimRight(name, "0123456789.")
+	if base == "bun" && len(args) > 0 && set("add", "install", "i", "remove", "rm", "update")[args[0].text] {
+		npm(w, name, args, sc)
+		return
+	}
 	it := interpreters[base]
 	var codes, rest []word
 	inPlace, stdin, info := false, false, false

@@ -63,7 +63,7 @@ func decidesAccess(p string) bool {
 // services and schedules.
 func isHook(p string) bool {
 	return p == "/etc/ld.so.preload" || p == "/etc/ld.so.conf" || p == "/etc/rc.local" || strings.HasPrefix(p, "/etc/ld.so.conf.d/") || strings.Contains(p, "/systemd/system-generators/") ||
-		strings.Contains(p, "/systemd/user-generators/") || strings.Contains(p, "/udev/rules.d/") || strings.HasPrefix(p, "/etc/update-motd.d/") || strings.HasPrefix(p, "/etc/xdg/autostart/")
+		strings.Contains(p, "/systemd/user-generators/") || strings.Contains(p, "/udev/rules.d/") || strings.HasPrefix(p, "/etc/update-motd.d/") || strings.HasPrefix(p, "/etc/xdg/autostart/") || strings.Contains(p, "/.config/autostart/")
 }
 
 // UnitManager tells whether a unit file belongs to user sessions or the system.

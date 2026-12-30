@@ -151,7 +151,8 @@ function Content({ reply, a }: { reply: AssessmentReply; a: Assessment }) {
         {others.length ? (
           others.map((f) => <FindingCard key={f.id} finding={f} link={link} />)
         ) : (
-          <EmptyState title="No rule matched.">
+          <EmptyState title={unresolved.length ? 'No other rule matched.' : 'No rule matched.'}>
+            {unresolved.length > 0 && 'See the findings below. '}
             That says nothing about behaviour Instra cannot see.
           </EmptyState>
         )}

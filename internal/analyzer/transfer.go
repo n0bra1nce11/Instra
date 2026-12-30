@@ -90,9 +90,15 @@ func rsync(w *walker, name string, args []word, sc scope) {
 	case len(pos) > 1:
 		if dest := pos[len(pos)-1]; !remote(dest.text) {
 			for o := range f {
+				if o == "remove-source-files" {
+					for _, s := range pos[:len(pos)-1] {
+						if !remote(s.text) {
+							w.onPath("file.remove", s, sc, attrs{"effect": "remove", "via": name, "recursive": "true"})
+						}
+					}
+				}
 				if strings.HasPrefix(o, "del") {
 					w.onPath("file.remove", dest, sc, attrs{"effect": "remove", "recursive": "true", "via": name})
-					break
 				}
 			}
 		}
@@ -169,6 +175,10 @@ func netcat(w *walker, name string, args []word, sc scope) {
 	f, pos := options(args, "ecgGimopPqwxXsTIOV", `exec sh-exec lua-exec idle-timeout max-conns delay output hex-dump source-port source wait proxy proxy-type proxy-auth
 		allow allowfile deny denyfile ssl-cert ssl-key ssl-trustfile ssl-ciphers ssl-servername ssl-alpn`, false)
 	at := attrs{}
+	if f.has("z") {
+		w.known = true // it only asks whether a port is open
+		return
+	}
 	if f.has("e", "c", "exec", "sh-exec", "lua-exec") {
 		at["inline_code"] = "true"
 	}

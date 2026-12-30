@@ -35,25 +35,23 @@ $ instra ui                            # the same, in a browser
 - It cannot show what caused a change. Snapshots only show that two moments differ.
 - It does not need root and does not ask for it, so it cannot read files that only
   root can read. These show up as gaps.
-- Twelve suspected weaknesses of the script analyser are recorded but neither
-  confirmed nor fixed. A prediction can be wrong or missing, and a secret in an
-  unusual `curl` or `wget` option could stay visible. See
-  [PROGRESS.md](docs/PROGRESS.md).
+- It removes credentials it recognises by name or form, not every secret. Treat
+  its database and reports as private.
 - V1 supports POSIX shell and Bash scripts and `.deb` packages, on Linux amd64.
 
 ## Install
 
-Instra 1.0.0 has not been published yet. Build it from source with Go 1.26 or
-newer and Node.js 20.19 or newer:
+Download the archive and `SHA256SUMS` from the
+[releases page](https://github.com/n0bra1nce11/Instra/releases), then:
 
 ```console
-$ cd web && npm ci && cd ..
-$ make build
-$ install -D -m 0755 bin/instra ~/.local/bin/instra
+$ sha256sum --check SHA256SUMS
+$ tar -xzf instra_1.0.0_linux_amd64.tar.gz
+$ install -D -m 0755 instra_1.0.0_linux_amd64/instra ~/.local/bin/instra
 ```
 
-[docs/INSTALLATION.md](docs/INSTALLATION.md) covers release archives, updates and
-removal.
+[docs/INSTALLATION.md](docs/INSTALLATION.md) covers building from source, updates
+and removal.
 
 ## Documentation
 
@@ -61,7 +59,7 @@ removal.
 |---|---|
 | [Command line](docs/CLI.md) | commands, exit codes, configuration, custom rules |
 | [Evidence](docs/EVIDENCE_SCHEMA.md) | what every field and class means |
-| [Threat model](docs/THREAT_MODEL.md), [security review](docs/SECURITY_REVIEW.md) | what Instra defends against, and what it does not |
+| [Threat model](docs/THREAT_MODEL.md), [security review](docs/SECURITY_REVIEW.md), [audit](docs/INDEPENDENT_AUDIT.md) and [remediation](docs/REMEDIATION_REVIEW.md) | what Instra defends against, and what it does not |
 | [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md) | how it is built |
 | [Benchmarks](docs/BENCHMARKS.md) | measured speed and memory use |
 | [Testing](docs/TESTING.md), [contributing](CONTRIBUTING.md) | how to work on it |

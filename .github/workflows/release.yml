@@ -1,0 +1,43 @@
+name: Release
+# Runs for version tags only. It repeats the checks, builds the archive from the
+# tagged commit and publishes it with its checksum.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+      - name: The tag names this version and a commit on main
+        run: |
+          version=$(sed -n 's/^var Version = "\(.*\)"/\1/p' internal/version/version.go)
+          test "$GITHUB_REF_NAME" = "v$version"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - run: npm ci
+        working-directory: web
+      - run: make check
+      - run: make audit
+      - run: make release
+      - run: make smoke
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Instra ${GITHUB_REF_NAME#v}" \
+            --notes-file "docs/RELEASE_NOTES_$GITHUB_REF_NAME.md" dist/instra_*_linux_amd64.tar.gz dist/SHA256SUMS

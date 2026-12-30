@@ -45,6 +45,7 @@ func (u *unit) poison(stack []syntax.Node) {
 func (u *unit) gather(w *walker) {
 	u.writes, u.cdNodes, u.vars = map[string]int{}, map[syntax.Node]bool{}, map[string]variable{}
 	u.firstWrite, u.poisonFrom, u.unset = map[string]uint{}, noPoison, map[string]bool{}
+	u.certain, u.tainted = map[*syntax.FuncDecl]bool{}, map[string]bool{}
 	var stack []syntax.Node
 	for _, s := range u.stmts {
 		syntax.Walk(s, func(n syntax.Node) bool {
@@ -60,6 +61,7 @@ func (u *unit) gather(w *walker) {
 			return true
 		})
 	}
+	u.followSecrets()
 	for _, v := range u.secrets {
 		w.secret(v)
 	}
@@ -83,11 +85,15 @@ func (u *unit) gather(w *walker) {
 			}
 		}
 		for _, a := range assigns {
-			if a.Name == nil || a.Value == nil || a.Append || a.Naked || a.Index != nil || u.writes[a.Name.Value] != 1 {
+			if a.Name == nil || a.Value == nil && a.Array != nil || a.Append || a.Naked || a.Index != nil || u.writes[a.Name.Value] != 1 {
 				continue
 			}
 			w.unit = u
-			if v := w.resolveQuoted(a.Value); v.resolved() && len(v.text) <= maxValue {
+			v := word{cert: evidence.Explicit} // "NAME=" is empty
+			if a.Value != nil {
+				v = w.resolveQuoted(a.Value)
+			}
+			if v.resolved() && len(v.text) <= maxValue {
 				if sensitiveName(a.Name.Value) && !locates(a.Name.Value, v.text) {
 					w.secret(v.text) // it may come from another variable
 					continue         // show the name of the variable, never its value
@@ -173,6 +179,7 @@ func (u *unit) note(n syntax.Node, stack []syntax.Node) {
 		}
 	case *syntax.Assign:
 		u.noteAssignment(x)
+		u.assigns = append(u.assigns, x)
 		if x.Name != nil && !x.Naked {
 			if _, ok := u.firstWrite[x.Name.Value]; !ok {
 				u.firstWrite[x.Name.Value] = x.End().Offset()
@@ -191,6 +198,10 @@ func (u *unit) note(n syntax.Node, stack []syntax.Node) {
 			case a.Naked && x.Variant.Value != "export" && x.Variant.Value != "readonly":
 				u.write(a.Name.Value)
 			}
+		}
+	case *syntax.IfClause:
+		if _, inner := stack[max(0, len(stack)-2)].(*syntax.IfClause); !inner {
+			u.noteBranches(x)
 		}
 	case *syntax.WordIter:
 		if x.Name != nil {
@@ -224,6 +235,31 @@ func (u *unit) note(n syntax.Node, stack []syntax.Node) {
 	}
 }
 
+// noteBranches finds functions that every branch of an if statement defines.
+func (u *unit) noteBranches(c *syntax.IfClause) {
+	var all map[string][]*syntax.FuncDecl
+	complete := false
+	for n := c; n != nil; n = n.Else {
+		here := map[string][]*syntax.FuncDecl{}
+		complete = n != c && len(n.Cond) == 0
+		for _, s := range n.Then {
+			if f, ok := s.Cmd.(*syntax.FuncDecl); ok && f.Name != nil && !s.Background {
+				if before := all[f.Name.Value]; n == c || before != nil { // so far in every branch
+					here[f.Name.Value] = append(before, f)
+				}
+			}
+		}
+		all = here
+	}
+	if complete {
+		for _, l := range all {
+			for _, f := range l {
+				u.certain[f] = true
+			}
+		}
+	}
+}
+
 // decl is one definition of a function.
 type decl struct {
 	name, owner string
@@ -240,7 +276,7 @@ func declOf(x *syntax.FuncDecl, stack []syntax.Node) decl {
 		case *syntax.Block:
 		case *syntax.FuncDecl:
 			if n.Name != nil {
-				d.owner = n.Name.Value
+				d.owner = functionTag(n.Name.Value)
 			}
 		default:
 			d.certain = false
@@ -325,12 +361,14 @@ func (u *unit) followCalls(w *walker) {
 		for _, d := range u.decls {
 			fn := w.funcs[d.name]
 			if fn == nil {
-				fn = &function{certain: true}
+				fn = &function{owners: map[string]bool{}}
 				w.funcs[d.name] = fn
 			}
 			if pass == 0 {
-				fn.certain = fn.certain && d.certain && !u.unset[d.name] && !u.unset["*"]
-				fn.owners = append(fn.owners, d.owner)
+				fn.removed = fn.removed || u.unset[d.name] || u.unset["*"]
+				if d.certain || u.certain[d.node] {
+					u.certain[d.node], fn.certain, fn.owners[d.owner] = true, true, true
+				}
 			}
 			if u.cdNodes[d.node] || pass > 16 {
 				fn.cd = true
