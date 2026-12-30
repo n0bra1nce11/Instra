@@ -44,7 +44,7 @@ func (u *unit) poison(stack []syntax.Node) {
 // unit, at top level, unconditional, with a resolvable value.
 func (u *unit) gather(w *walker) {
 	u.writes, u.cdNodes, u.vars = map[string]int{}, map[syntax.Node]bool{}, map[string]variable{}
-	u.firstWrite, u.poisonFrom = map[string]uint{}, noPoison
+	u.firstWrite, u.poisonFrom, u.unset = map[string]uint{}, noPoison, map[string]bool{}
 	var stack []syntax.Node
 	for _, s := range u.stmts {
 		syntax.Walk(s, func(n syntax.Node) bool {
@@ -89,7 +89,8 @@ func (u *unit) gather(w *walker) {
 			w.unit = u
 			if v := w.resolveQuoted(a.Value); v.resolved() && len(v.text) <= maxValue {
 				if sensitiveName(a.Name.Value) && !locates(a.Name.Value, v.text) {
-					continue // show the name of the variable, never its value
+					w.secret(v.text) // it may come from another variable
+					continue         // show the name of the variable, never its value
 				}
 				u.vars[a.Name.Value] = variable{v.text, a.End().Offset(), v.tilde}
 			}
@@ -103,7 +104,7 @@ func (u *unit) gather(w *walker) {
 			}
 			if p, ok := n.(*syntax.ParamExp); ok && p.Param != nil && p.Dollar.IsValid() {
 				name := p.Param.Value
-				if name != "" && (name[0] == '_' || isLetter(name[0])) && (u.writes[name] == 0 || p.Pos().Offset() < u.firstWrite[name]) && !shellVariable[name] {
+				if name != "" && (name[0] == '_' || isLetter(name[0])) && (u.writes[name] == 0 || p.Pos().Offset() < u.firstWrite[name]) && !shellVariable[name] && !u.outerSets(name) {
 					if i, ok := w.env[name]; ok {
 						w.envUses[i].uses++
 					} else if len(w.envUses) < 1000 {
@@ -115,6 +116,17 @@ func (u *unit) gather(w *walker) {
 			return true
 		})
 	}
+}
+
+// outerSets reports whether the shell that runs this text sets a variable
+// outside of it.
+func (u *unit) outerSets(name string) bool {
+	for o := u.outer; o != nil; o = o.outer {
+		if o.writes[name] > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // shellVariable lists variables maintained by the shell itself.
@@ -157,7 +169,7 @@ func (u *unit) note(n syntax.Node, stack []syntax.Node) {
 	switch x := n.(type) {
 	case *syntax.FuncDecl:
 		if x.Name != nil {
-			u.decls = append(u.decls, x)
+			u.decls = append(u.decls, declOf(x, stack))
 		}
 	case *syntax.Assign:
 		u.noteAssignment(x)
@@ -212,6 +224,31 @@ func (u *unit) note(n syntax.Node, stack []syntax.Node) {
 	}
 }
 
+// decl is one definition of a function.
+type decl struct {
+	name, owner string
+	node        *syntax.FuncDecl
+	certain     bool
+}
+
+func declOf(x *syntax.FuncDecl, stack []syntax.Node) decl {
+	d := decl{name: x.Name.Value, node: x, certain: true}
+	for _, n := range stack[:len(stack)-1] {
+		switch n := n.(type) {
+		case *syntax.Stmt:
+			d.certain = d.certain && !n.Background && !n.Negated
+		case *syntax.Block:
+		case *syntax.FuncDecl:
+			if n.Name != nil {
+				d.owner = n.Name.Value
+			}
+		default:
+			d.certain = false
+		}
+	}
+	return d
+}
+
 func (u *unit) noteCall(c *syntax.CallExpr, stack []syntax.Node) {
 	args := c.Args
 	name := func() string {
@@ -222,6 +259,15 @@ func (u *unit) noteCall(c *syntax.CallExpr, stack []syntax.Node) {
 	}
 	for name() == "builtin" || name() == "command" {
 		args = args[1:]
+	}
+	if name() == "unset" {
+		for _, a := range args[1:] {
+			if n := plain(a); n != "" {
+				u.unset[n] = true
+			} else {
+				u.unset["*"] = true
+			}
+		}
 	}
 	switch cmd := name(); cmd {
 	case "cd", "pushd", "popd", "eval", "source", ".":
@@ -277,12 +323,16 @@ func (u *unit) followCalls(w *walker) {
 	for pass := 0; ; pass++ {
 		changes := false
 		for _, d := range u.decls {
-			fn := w.funcs[d.Name.Value]
+			fn := w.funcs[d.name]
 			if fn == nil {
-				fn = &function{}
-				w.funcs[d.Name.Value] = fn
+				fn = &function{certain: true}
+				w.funcs[d.name] = fn
 			}
-			if u.cdNodes[d] || pass > 16 {
+			if pass == 0 {
+				fn.certain = fn.certain && d.certain && !u.unset[d.name] && !u.unset["*"]
+				fn.owners = append(fn.owners, d.owner)
+			}
+			if u.cdNodes[d.node] || pass > 16 {
 				fn.cd = true
 			}
 			changes = changes || fn.cd

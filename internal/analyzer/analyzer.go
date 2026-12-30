@@ -100,6 +100,8 @@ func (c Coverage) Summary() string {
 	switch {
 	case !c.Recorded():
 		return "not recorded"
+	case c.Complete && c.Commands == 1:
+		return "yes, the only command"
 	case c.Complete:
 		return fmt.Sprintf("yes, all %d commands", c.Commands)
 	}
@@ -304,7 +306,9 @@ type unit struct {
 	firstWrite map[string]uint
 	ifs        bool
 	writes     map[string]int
-	decls      []*syntax.FuncDecl
+	decls      []decl
+	unset      map[string]bool // names given to unset
+	outer      *unit           // text around this one that runs in the same shell
 	secrets    []string
 	// frozen means that the outer shell already expanded every variable that
 	// has a value here, as in an unquoted here-document.
@@ -342,6 +346,9 @@ type scope struct {
 	lowConf    string
 	root       *target // commands act on another root directory or system
 	otherHome  bool    // child shells may have another home directory
+	noFuncs    bool    // functions of the script do not apply
+	bash       bool    // command strings are read by Bash, whatever the script is
+	sameShell  bool    // command strings run in the current shell
 }
 
 func (s scope) tag(t string) scope {
@@ -387,6 +394,7 @@ type walker struct {
 	calls          []inputCall
 	downloaded     map[string][]int // variables that hold downloaded text
 	secrets        map[string]bool
+	ordered        []string // the same, longest first
 	tooManySecrets bool
 }
 
@@ -514,13 +522,13 @@ func (w *walker) stmt(s *syntax.Stmt, sc scope) {
 		if c.Name != nil {
 			fn := w.funcs[c.Name.Value]
 			if fn == nil {
-				fn = &function{}
+				fn = &function{certain: true, owners: []string{""}}
 				w.funcs[c.Name.Value] = fn
 			}
 			fn.defined = true
 			fn.cd = fn.cd || w.unit.cdNodes[c]
 			sc.in = &input{kind: "input of the function", fn: fn}
-			sc = sc.tag("function:" + sanitize.Clip(sanitize.Terminal(c.Name.Value), 80))
+			sc = sc.tag(functionTag(c.Name.Value))
 		}
 		w.isolated(func() {
 			w.dir = cwd{}
@@ -635,6 +643,8 @@ func (w *walker) call(c *syntax.CallExpr, sc scope) {
 			return
 		}
 	}
+	// An unquoted variable that is empty disappears.
+	args = slices.DeleteFunc(args, func(a word) bool { return a.text == "" && a.multi && a.resolved() })
 	if len(args) == 0 || w.stop() {
 		return
 	}

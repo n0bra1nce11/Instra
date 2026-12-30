@@ -23,8 +23,10 @@ type input struct {
 
 // function is what is known about a shell function.
 type function struct {
-	cd      bool // calling it may change the directory
-	defined bool // its definition has been passed
+	cd      bool     // calling it may change the directory
+	defined bool     // its definition has been passed
+	certain bool     // no definition is conditional or in a subshell, and none is removed
+	owners  []string // functions that contain a definition; "" is the script itself
 	readers []int
 }
 
@@ -221,8 +223,10 @@ var (
 		"perl":   {code: "eE", attached: "iMmIxFCDdV"},
 		"ruby":   {code: "e", short: "rIEC", attached: "iKFTxW0", long: "encoding external-encoding internal-encoding"},
 		"node":   nodeLike, "nodejs": nodeLike,
-		"php": {code: "rBRE", short: "cdztS", long: "php-ini define docroot"},
-		"lua": {code: "e", short: "l"},
+		"php":  {code: "rBRE", short: "cdztS", long: "php-ini define docroot"},
+		"lua":  {code: "e", short: "l"},
+		"fish": {code: "cC", long: "command init-command"},
+		"pwsh": {}, "Rscript": {code: "e"}, "bun": nodeLike, "deno": nodeLike, "tclsh": {},
 	}
 )
 

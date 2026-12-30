@@ -29,17 +29,17 @@ rules:
     recommendation: Check which account is affected. Membership of groups such as sudo or docker gives administrator-level access.
     false_positives: Services often create a dedicated system account with no login.
   - id: INS-PRIV-003
-    version: 2
-    title: Administrator rules are affected
+    version: 3
+    title: Login or administrator rules are affected
     category: privileged-operations
     level: review
     confidence: high
     match:
       all:
         - {field: subject.kind, equals: path}
-        - {field: subject.value, regex: '^(/etc/(sudoers|sudoers\.d/.+|polkit-1/.+|pam\.d/.+|pam\.conf)|/usr/(local/)?(share|lib)/polkit-1/.+)$'}
+        - {field: subject.value, regex: '^(/etc/(sudoers|sudoers\.d(/.+)?|polkit-1/.+|pam\.d(/.+)?|pam\.conf|ssh/sshd_config(\.d(/.+)?)?)|/usr/(local/)?(share|lib)/polkit-1/.+|.+/\.ssh/authorized_keys2?)$'}
         - {field: class, in: [PREDICTED, DECLARED, OBSERVED]}
-    explanation: Files that decide who may act as administrator are declared, predicted or observed to change.
+    explanation: Files that decide who may log in or act as administrator are declared, predicted or observed to change.
     recommendation: Ask an administrator to read the affected file.
     false_positives: Administration packages install such rules legitimately.
   - id: INS-SHELL-001

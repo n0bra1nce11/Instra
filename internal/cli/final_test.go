@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -12,7 +13,15 @@ func TestNullDeviceIsNoTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if isTerminal(os.NewFile(f.Fd(), "/dev/stdin")) {
+	// A duplicate, because two files must never own the same descriptor: the
+	// garbage collector would close it again when something else uses it.
+	fd, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := os.NewFile(uintptr(fd), "/dev/stdin")
+	defer in.Close()
+	if isTerminal(in) {
 		t.Error("/dev/null was taken for a terminal")
 	}
 }

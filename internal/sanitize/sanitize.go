@@ -93,13 +93,13 @@ func DecodePath(s string) ([]byte, error) {
 	return out, nil
 }
 
-const secretName = `(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?)`
+const secretName = `(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?|auth[_-]?key|license[_-]?key|jwt)`
 
 // quoted matches one value, quoted or not.
 const quoted = `(?:"[^"]*"|'[^']*'|[^\s'";&|]+)`
 
 // secretWords holds a part of every alternative of secretName.
-var secretWords = []string{"pass", "secret", "token", "key", "credential"}
+var secretWords = []string{"pass", "secret", "token", "key", "credential", "jwt"}
 
 // Each pattern can match only if the text contains one entry of every list in
 // needs, ignoring case. Checking that first avoids most of the regular
@@ -117,9 +117,18 @@ var redactions = []struct {
 	{regexp.MustCompile(`(?i)([?&][a-z0-9_-]*(?:` + secretName + `|sig|signature|auth|key)=)[^&\s'"#]+`), "${1}" + Marker, [][]string{{"="}, {"?", "&"}}},
 	{regexp.MustCompile(`(?i)(--?[a-z0-9-]*(?:` + secretName + `|oauth2-bearer)(?:=|\s+))` + quoted), "${1}" + Marker, [][]string{{"-"}, append([]string{"bearer"}, secretWords...)}},
 	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*` + secretName + `[a-z0-9_]*=)` + quoted), "${1}" + Marker, [][]string{{"="}, secretWords}},
-	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*_(?:key|pwd|pass|psk)=)("[^"/~$]*"|'[^'/~$]*'|[^\s'"/~$;&|][^\s'";&|]*)`), "${1}" + Marker, [][]string{{"="}, {"_"}}},
+	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*_(?:key|pwd|pw|pass|psk|auth)=)("[^"/~$]*"|'[^'/~$]*'|[^\s'"/~$;&|][^\s'";&|]*)`), "${1}" + Marker, [][]string{{"="}, {"_"}}},
 	{regexp.MustCompile(`(?i)(\b[a-z0-9_-]*` + secretName + `\\?["']?\s*:\s*)(\\"[^"\\]+\\"|"[^"]+"|'[^']+'|[^\s'",;{}\\]+)`), "${1}" + Marker, [][]string{{":"}, secretWords}},
 	{regexp.MustCompile(`((?:^|\s)(?:-u|-U|--user|--proxy-user)[ =]?['"]?[^\s:'"]+:)[^\s'"]+`), "${1}" + Marker, [][]string{{"-u"}, {":"}}},
+	// Settings in files, databases and services.
+	{regexp.MustCompile(`(?i)(\b[a-z0-9_.-]*` + secretName + `[a-z0-9_]*[ \t]+=[ \t]*|\b[a-z0-9_.-]*` + secretName + `[a-z0-9_]*[ \t]*=[ \t]+)` + quoted), "${1}" + Marker, [][]string{{"="}, secretWords}},
+	{regexp.MustCompile(`(?i)(\bpsk[ \t]*=[ \t]*)` + quoted), "${1}" + Marker, [][]string{{"psk"}}},
+	{regexp.MustCompile(`(?i)((?:set-)?cookie\s*:\s*)[^\r\n'"]+`), "${1}" + Marker, [][]string{{"cookie"}}},
+	{regexp.MustCompile(`(?i)(/bot[0-9]+:)[A-Za-z0-9_-]{6,}`), "${1}" + Marker, [][]string{{"/bot"}}},
+	{regexp.MustCompile(`(?i)(\bidentified\s+(?:with\s+\S+\s+)?(?:by|as)\s+(?:password\s+)?|\bpassword\s+)(\\?'[^']*'|\\?"[^"]*")`), "${1}" + Marker, [][]string{{"identified", "password"}}},
+	{regexp.MustCompile(`(?i)(\b(?:requirepass|masterauth)\s+)[^\s'"]+`), "${1}" + Marker, [][]string{{"requirepass", "masterauth"}}},
+	{regexp.MustCompile(`(?i)(<[a-z0-9_:-]*` + secretName + `>)[^<]+`), "${1}" + Marker, [][]string{{"<"}, secretWords}},
+	{regexp.MustCompile(`(?i)(\bset\s+[a-z0-9_.-]*` + secretName + `[a-z0-9_]*\s+)` + quoted), "${1}" + Marker, [][]string{{"set"}, secretWords}},
 	{regexp.MustCompile(`(?i)(\b(?:machine\s+\S+|default)\s+(?:(?:login|account)\s+\S+\s+)*(?:password|passwd)\s+)[^\s'"]+`), "${1}" + Marker, [][]string{{"passw"}, {"machine", "default"}}},
 	{regexp.MustCompile(`(\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump|sshpass)\b[^\n;|&]*?\s-p)[^\s'"]+`), "${1}" + Marker, [][]string{{"-p"}}},
 	{regexp.MustCompile(`(\b(?:sshpass|useradd|usermod|(?:docker|podman|helm|oc|az)(?: registry)? login)\b[^\n;|&]*?\s-p[ =]?)` + quoted), "${1}" + Marker, [][]string{{"-p"}}},
