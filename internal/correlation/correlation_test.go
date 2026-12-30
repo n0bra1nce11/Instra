@@ -67,7 +67,10 @@ func pred(category, kind, value string, at attrs) Prediction {
 
 func outcomes(t testing.TB, p []Prediction, r diff.Result, c Context) Result {
 	t.Helper()
-	out := Correlate(p, r, c)
+	out, err := Correlate(t.Context(), p, r, c)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, e := range out.Evidence {
 		if err := e.Validate(); err != nil || e.ID == "" {
 			t.Fatalf("%v %+v", err, e)

@@ -234,3 +234,17 @@ func TestCoverageIsReported(t *testing.T) {
 		}
 	}
 }
+
+func TestShortNamesAreAdmitted(t *testing.T) {
+	const note = "too short to be removed"
+	a := sample("plain")
+	a.System.User = "al"
+	for _, f := range Formats {
+		if !strings.Contains(render(t, f, a, Options{}), note) {
+			t.Errorf("%s does not say that the user name can remain", f)
+		}
+		if strings.Contains(render(t, f, sample("plain"), Options{}), note) || strings.Contains(render(t, f, a, Options{IncludeHost: true}), note) {
+			t.Errorf("%s: needless note", f)
+		}
+	}
+}

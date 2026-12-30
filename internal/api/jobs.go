@@ -45,18 +45,26 @@ type jobs struct {
 	all    []*runningJob // oldest first
 	active map[string]int
 	log    *slog.Logger
+	// patience limits the wait for cancelled jobs when the server stops.
+	patience time.Duration
 }
 
 func newJobs(log *slog.Logger) *jobs {
 	ctx, stop := context.WithCancel(context.Background())
-	return &jobs{base: ctx, stop: stop, active: map[string]int{}, log: log}
+	return &jobs{base: ctx, stop: stop, active: map[string]int{}, log: log, patience: 15 * time.Second}
 }
 
 func (j *jobs) close() {
 	j.mu.Lock()
 	j.stop()
 	j.mu.Unlock()
-	j.wg.Wait()
+	done := make(chan struct{})
+	go func() { j.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(j.patience): // storage writes are transactions, so leaving is safe
+		j.log.Warn("a cancelled task did not stop in time")
+	}
 }
 
 // reserve claims a slot before any work is done. The returned function gives

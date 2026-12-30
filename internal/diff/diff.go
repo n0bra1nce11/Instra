@@ -558,7 +558,11 @@ func (c *comparer) files(key string, x, y *snapshot.Item) {
 	}
 	switch a["type"] {
 	case "symlink":
-		if a["target"] != b["target"] || a["target_sha256"] != b["target_sha256"] {
+		if status := cmp.Or(b["target_status"], a["target_status"]); status != "" {
+			e := c.observed("file.link", key, "The target of this symbolic link could not be read, so it could not be compared.", x, y, "target", "target_status")
+			e.Class, e.Certainty, e.Confidence, e.Availability = evidence.Unknown, evidence.Unresolved, evidence.Medium, evidence.Partial
+			e.Attributes["reason"] = status
+		} else if a["target"] != b["target"] || a["target_sha256"] != b["target_sha256"] {
 			c.observed("file.link", key, "The symbolic link points somewhere else.", x, y, "target", "target_sha256")
 		}
 	case "file":

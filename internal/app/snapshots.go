@@ -252,7 +252,13 @@ func (a *App) Compare(ctx context.Context, before, after string, o CompareOption
 	r.Evidence = d.Evidence()
 	if o.Against != "" {
 		r.Title += " (" + art.Title + ")"
-		res := correlation.Correlate(append(correlation.FromEvidence(art.Evidence), declaredFiles(art)...), d, correlation.Context{Before: x.Meta, After: y.Meta})
+		res, err := correlation.Correlate(ctx, append(correlation.FromEvidence(art.Evidence), declaredFiles(art)...), d, correlation.Context{Before: x.Meta, After: y.Meta})
+		if err != nil {
+			return r, err
+		}
+		if res.Incomplete != "" {
+			r.Reasons = append(r.Reasons, res.Incomplete)
+		}
 		r.Evidence = append(append(art.Evidence, r.Evidence...), res.Evidence...)
 		r.Comparison.Outcomes = map[string]int{}
 		for k, n := range res.Counts {

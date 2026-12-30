@@ -36,9 +36,26 @@ required.
 | 1 | error |
 | 2 | wrong usage |
 | 3 | `--fail-on LEVEL` was set and a finding has that level or higher |
-| 4 | `--strict` was set and evidence is incomplete |
+| 4 | `--strict` was set and evidence is incomplete; see below |
 | 5 | the ID or name does not exist |
 | 130 | cancelled |
+
+If both conditions apply, the status is 3.
+
+For an inspection, "incomplete" covers everything Instra did not understand, not
+only syntax errors: code that is only known at run time, other scripts and programs
+that would run, unknown targets, unusual uses of a known tool, and limits. The
+output lists the reasons under "Incomplete evidence". Most real installers run
+something that is not part of the script, so `--strict` reports most of them. A
+status of 0 never means that an installer is safe.
+
+## Limits of an inspection
+
+Each script has 10 seconds and fixed limits for commands, argument text and results.
+At a limit, Instra keeps what it found, says which limit it reached, and marks the
+assessment as incomplete. `inspect.max_seconds` limits the whole inspection, such as
+a package with all its scripts; when that is reached, there is no result. Cancelling
+gives no result either.
 
 ## Configuration
 

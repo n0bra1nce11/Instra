@@ -1,12 +1,14 @@
 # Testing
 
 `make check` runs formatting, `go vet`, all Go tests, the race detector and the
-frontend checks in parallel. `make e2e` runs Playwright against a disposable
+frontend checks in parallel. Go tests always run with `-count=1`: a cached result
+once hid a failing test (audit finding A-05). `TestPipelineCannotHideFailures`
+keeps caching, build tags, skipped tests and CI settings from doing so again. `make e2e` runs Playwright against a disposable
 instance. Both use only `testdata/` and temporary directories.
 
 | Area | Where | Notes |
 |---|---|---|
-| Shell analysis | `internal/analyzer` | golden file, hostile inputs, `FuzzAnalyze` |
+| Shell analysis | `internal/analyzer` | golden file, hostile inputs, `FuzzAnalyze`; `TestAudit` and `remediation_test.go` hold the regression tests of the audit |
 | Packages | `internal/packages` | fixtures are built in memory by `debtest`; `FuzzInspect`, `FuzzControl` |
 | Snapshots | `internal/snapshot`, `internal/platform` | temporary trees and a fixture host; symlink swaps are forced with hooks |
 | Comparison, correlation | `internal/diff`, `internal/correlation` | unavailable data must never become "removed" |
