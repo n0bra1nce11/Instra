@@ -3,7 +3,7 @@
 This document records what was done about the [independent audit](INDEPENDENT_AUDIT.md)
 of commit `179188a`, which ended with NO-GO. The audit itself is unchanged.
 
-**Result:** all 17 findings are fixed. A fresh review then found 8 high and 15 medium
+**Result:** all 17 findings are fixed. A fresh review then found 10 high and 18 medium
 problems in and around the corrected code; those are fixed too. What remains is
 listed under [Remaining limits](#remaining-limits).
 
@@ -13,7 +13,8 @@ listed under [Remaining limits](#remaining-limits).
   with a build tag; they are now part of every test run, in `TestAudit`.
 - 154 test cases for the script analyser failed on the audited code, among them 53
   commands that left no evidence and 18 ways to leak a credential.
-- One expectation of the audit's tests changed, and became stricter: `sed` with a `w`
+- Two expectations changed. `pushd /b` now gives the exact directory instead of an unknown
+  one. The audit's test for `sed` became stricter: `sed` with a `w`
   command must now name the file it writes, not only `sed`.
 - The script analyser was largely rewritten, because most findings had shared causes:
   options without a description, no model of standard input, and secrets recognised
@@ -35,7 +36,7 @@ named, the tests are in `internal/analyzer`.
 | A-07 | medium | only shells counted as interpreters | the same input model for Python, Perl, Ruby, Node.js, PHP, Lua and others | `TestAudit/A-07`, `TestInterpreterInput` | not flagged → INS-DYN-002 |
 | A-08 | medium | `xargs -I` was ignored | the placeholder is replaced; the item is unresolved | `TestAudit/A-08`, `TestTargets` | wrong path, explicit → correct |
 | A-09 | medium | `$OPTS` counted as an operand | words that can expand to options lower the certainty | `TestAudit/A-09`, `TestTargets` | wrong path, explicit → inferred, low confidence |
-| A-10 | medium | no limits inside one script | limits for time, commands, argument text and results; what was found is kept | `TestBudgets`, `TestExpansionMemory`; `TestScriptBudgetsAreSeparate` (`internal/packages`) | 120 s, no result → under 1 s, partial result |
+| A-10 | medium | no limits inside one script | limits for time, commands, argument text and results; what was found is kept | `TestBudgets`, `TestExpansionMemory`; `TestScriptBudgetsAreSeparate` (`internal/packages`) | 120 s, no result → under 1 s, partial result; the worst script found takes about 7 s |
 | A-11 | medium | options of account tools were not known | an option table for each tool | `TestAudit/A-11`, `TestAccountsAndServices` | wrong account → correct |
 | A-12 | medium | `cd` was trusted in conditions and functions | the directory is known only where every path to it agrees | `TestAudit/A-12`, `TestTargets` | wrong path, inferred → unknown directory |
 | A-13 | medium | any action counted as start or enable | an effect for each action; `stop` is its own effect | `TestAudit/A-13`, `TestAccountsAndServices`; `TestStopIsNotDisable` (`internal/correlation`) | "enable" → "stop" |
@@ -46,7 +47,10 @@ named, the tests are in `internal/analyzer`.
 
 ## Findings of the fresh review
 
-Two separate AI agents reviewed commit `33206e0`, and then the fixes at `0c7f555`. They had not written the code and
+Two separate AI agents reviewed commit `33206e0`, and then the fixes
+at `0c7f555`. The analyser agent also checked `b090f29`, `ee1fc8b` and
+`141411a`. In the last one it found no critical or high problem; what it did find is listed
+under the remaining limits. They had not written the code and
 were told to trust no document or test. **No human has reviewed Instra.** One agent
 examined the script analyser and redaction. The other examined storage, reports, rules,
 configuration, sessions, API, commands, snapshots, comparison, correlation, packages,
@@ -84,6 +88,11 @@ frontend, scripts and CI, including the modules the audit had not read in full.
 | R-28 | medium | Credentials given by position to known programs, in `printf` formats, or copied through several variables | `TestCredentialsInArguments` |
 | R-29 | medium | Rests of R-05, R-08 and smaller gaps: `su -s`, empty assignments, `rsync --remove-source-files`, functions defined in every branch | `TestReviewedAgain`, `TestManyDefinitionsAreCheap` |
 | R-30 | medium | Nested `find` with thousands of arguments used 1.5 GB | `TestNestedFindMemory` |
+| R-31 | high | Credentials in PHP settings such as `define('DB_PASSWORD', 'X')`, in `secret_key:` lines, and in replacements run through another program were stored | `TestCredentialsInSettings` |
+| R-32 | medium | The fix of R-28 hid ordinary words: `apt-get install passwd systemd` removed "systemd" everywhere | `TestOrdinaryWordsAreNotCredentials` |
+| R-33 | medium | The fix of R-29 let a function in a nested condition hide a program; `cp -T` and `pushd` gave wrong targets | `TestReviewedThirdTime` |
+| R-34 | high | Keys such as `encryption_key: X`, `secretKey: X` and `MYSQL_PWD: X` in settings files were stored, and `printf 'SECRET_KEY_BASE=%s'` with its value | `TestCredentialsInSettings` |
+| R-35 | medium | The fix of R-31 read some paths as replacements and hid ordinary words | `TestOrdinaryWordsAreNotCredentials` |
 
 While this was tested, one more defect was found in a test: it closed another test's
 network socket through a shared file descriptor, which made `TestUI` fail now and then.
@@ -117,8 +126,14 @@ This is not a forensic erasure: file systems, backups and drives can keep copies
 
 - Static analysis can be evaded. `--strict` with status 0 means that nothing was left
   open for the analyser, not that a script is harmless.
-- Credentials are recognised by names and known forms. One that is passed by position to an
-  unknown program, or stored in a variable with an ordinary name, stays visible.
+- Credentials are recognised by names and known forms. One stays visible if it is passed by
+  position to an unknown program, has an ordinary name, or uses a rare form: a `password X`
+  line in a settings file, `~/.pgpass`, `sed "/password/s/=.*/= X/"`, `MYSQL_PWD = X`,
+  `'DB_PWD' => 'X'`, or `printf 'db_password_v2=%s' X`.
+- A credential of lower-case letters only is hidden where it is set, but not always where
+  the same word appears again. Otherwise ordinary words would disappear from results.
+- The opposite also happens: a target that equals a presumed credential is shown as
+  `[redacted]`. The result then counts as incomplete.
 - Limits are checked between steps, in one process. A kernel-enforced limit would need a
   separate worker process, which the current security boundary forbids. It needs the
   owner's decision ([DECISIONS.md](DECISIONS.md), 26).
