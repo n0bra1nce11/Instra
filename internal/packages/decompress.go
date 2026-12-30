@@ -1,6 +1,7 @@
 package packages
 
 import (
+	"bufio"
 	"compress/gzip"
 	"context"
 	"fmt"
@@ -63,7 +64,7 @@ func (s source) Read(p []byte) (int, error) {
 
 // decompress wraps a tar member according to its file name suffix.
 func decompress(suffix string, r io.Reader, b *budget) (io.Reader, func(), error) {
-	r = source{b.ctx, r}
+	r = bufio.NewReaderSize(source{b.ctx, r}, 64<<10) // the xz decoder reads single bytes
 	done := func() {}
 	switch suffix {
 	case "":
