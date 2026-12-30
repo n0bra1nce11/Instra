@@ -15,7 +15,6 @@ import (
 	"github.com/n0bra1nce11/instra/internal/diff"
 	"github.com/n0bra1nce11/instra/internal/evidence"
 	"github.com/n0bra1nce11/instra/internal/pathinfo"
-	"github.com/n0bra1nce11/instra/internal/platform"
 	"github.com/n0bra1nce11/instra/internal/sanitize"
 	"github.com/n0bra1nce11/instra/internal/snapshot"
 )
@@ -451,13 +450,8 @@ func judgePath(p Prediction, c diff.Change) (verdict, string) {
 	return neutral, ""
 }
 
-// collected reports whether snapshots list units of this kind at all.
-func collected(unit string) bool {
-	return slices.Contains(platform.UnitTypes, strings.TrimPrefix(path.Ext(unit), "."))
-}
-
 func (e *engine) unit(p Prediction) {
-	if !collected(p.Value) {
+	if !snapshot.CollectsUnit(p.Value) {
 		e.report(p, Insufficient, nil, "not_visible", "Snapshots do not record units of this type.")
 		return
 	}
