@@ -175,8 +175,16 @@ func init() {
 			}
 			w.enter(pos[0], sc)
 		},
-		"pushd": func(w *walker, _ string, _ []word, _ scope) { w.dir, w.known = cwd{}, true },
-		"popd":  func(w *walker, _ string, _ []word, _ scope) { w.dir, w.known = cwd{}, true },
+		"pushd": func(w *walker, _ string, args []word, sc scope) {
+			w.known = true
+			f, pos := options(args, "", "", false)
+			if len(pos) != 1 || f.has("n") || strings.HasPrefix(pos[0].text, "+") {
+				w.dir = cwd{}
+				return
+			}
+			w.enter(pos[0], sc)
+		},
+		"popd": func(w *walker, _ string, _ []word, _ scope) { w.dir, w.known = cwd{}, true },
 		"tee": func(w *walker, _ string, args []word, sc scope) {
 			f, pos := options(args, "", "", false)
 			effect := "create"
@@ -653,6 +661,9 @@ func copyFiles(w *walker, name string, args []word, sc scope) {
 			}
 		}
 	}
+	if f.has("T", "no-target-directory") {
+		intoDir = false
+	}
 	whole := false // the destination was reported as a directory
 	for _, s := range sources {
 		one := maps.Clone(at)
@@ -744,7 +755,7 @@ func awk(w *walker, name string, args []word, sc scope) {
 var tarSpec = spec{
 	short: "fCTXbgIKNVFHL",
 	long: `file directory files-from exclude exclude-from strip-components transform use-compress-program owner group mode mtime format to-command checkpoint-action
-		info-script new-volume-script rmt-command rsh-command one-top-level newer after-date label blocking-factor record-size listed-incremental starting-file
+		info-script new-volume-script rmt-command rsh-command newer after-date label blocking-factor record-size listed-incremental starting-file
 		tape-length level sort suffix xform owner-map group-map quoting-style volno-file newer-mtime exclude-ignore exclude-tag add-file occurrence`,
 	flags: `extract get list create append update diff compare delete catenate concatenate dereference hard-dereference verbose verify version gzip gunzip ungzip
 		bzip2 xz lzma lzip lzop zstd compress uncompress auto-compress no-auto-compress absolute-names same-owner no-same-owner same-permissions preserve-permissions
@@ -752,7 +763,7 @@ var tarSpec = spec{
 		recursive-unlink to-stdout touch wildcards no-wildcards wildcards-match-slash anchored no-anchored ignore-case no-ignore-case ignore-zeros
 		ignore-failed-read ignore-command-error sparse totals warning help usage remove-files no-recursion recursion one-file-system exclude-vcs
 		exclude-vcs-ignores exclude-backups exclude-caches selinux acls xattrs no-selinux no-acls no-xattrs delay-directory-restore keep-directory-symlink null
-		no-null seek no-seek force-local interactive confirmation multi-volume checkpoint show-defaults show-omitted-dirs block-number full-time utc backup
+		one-top-level no-null seek no-seek force-local interactive confirmation multi-volume checkpoint show-defaults show-omitted-dirs block-number full-time utc backup
 		incremental check-links portability old-archive posix unquote restrict index-file`,
 }
 

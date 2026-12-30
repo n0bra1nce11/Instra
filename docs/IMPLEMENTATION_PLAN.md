@@ -26,7 +26,7 @@
 ## Status of this plan
 
 This is the plan as it was approved. The work is done, but not every test kept
-the name given here: 57 of the names below do not exist as written, because the
+the name given here: 49 of the names below do not exist as written, because the
 cases were merged into other tests or renamed. Do not cite a test from this file;
 [SECURITY_REVIEW.md](SECURITY_REVIEW.md) names tests that exist. The audit's
 findings and their fixes are in [REMEDIATION_REVIEW.md](REMEDIATION_REVIEW.md).
