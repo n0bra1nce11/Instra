@@ -31,15 +31,15 @@ defend against that. The database is ordinary local storage, not tamper-proof.
 | ID | Threat | Controls | Residual risk |
 |---|---|---|---|
 | T1 | A malicious script gets executed during analysis | AST only; no `interp`/`expand`; no artifact-derived subprocess arguments; import and canary tests | Parser defects |
-| T2 | A script hides behaviour from static analysis | Unresolved constructs become evidence and a finding; limitations always shown | **High by nature:** static analysis can be evaded |
-| T3 | Deep nesting exhausts the parser stack, which Go cannot recover from | 1 MiB limit; the parser's own 10,000-level cap, tested with a 256 MiB stack; 3-level limit on nested `sh -c` | Unknown pathological grammar |
+| T2 | A script hides behaviour from static analysis | Unresolved constructs become evidence and a finding; no command is dropped silently; coverage and limitations always shown | **High by nature:** static analysis can be evaded |
+| T3 | Deep nesting exhausts the parser stack, which Go cannot recover from | 1 MiB limit; the parser's own 10,000-level cap, tested with a 256 MiB stack; 3-level limit on nested `sh -c`; budgets for time, commands, argument text and results | Unknown pathological grammar; budgets are cooperative |
 | T4 | A malformed `.deb` crashes or confuses the parser | Strict member order and sizes; bounded reads; fuzz tests for `ar`, control and status parsers | Decoder defects |
 | T5 | Archive traversal, or link abuse | Nothing is extracted; unsafe names and links are reported | None known by design |
 | T6 | Decompression bomb | Limits on output, entries, dictionary size and time, checked while streaming | CPU use up to the time limit |
 | T7 | An artifact changes between hashing and parsing | One descriptor; `fstat` before and after; change is an error | A writer that restores size and timestamps |
 | T8 | A symlink race redirects a snapshot | `openat` + `O_NOFOLLOW` per component; same-device rule; `fstat` before reading | Files may change after being read |
 | T9 | FIFOs or devices hang collection | `O_NONBLOCK`; regular files only; deadlines | None known |
-| T10 | Sensitive files are exposed | Fixed metadata-only and excluded paths; contents never stored; redaction before storage; 0600/0700 | Paths can be sensitive; redaction is best effort |
+| T10 | Sensitive files are exposed | Fixed metadata-only and excluded paths; contents never stored; credentials recognised by the variable or option that holds them, then by pattern, before storage; 0600/0700 | Paths can be sensitive; redaction is best effort |
 | T11 | Hostile names inject terminal escapes, HTML, Markdown or SQL | One sanitiser for terminals; `html/template`; React escaping, no raw HTML; Markdown escaping; parameterised SQL | Unusual renderers |
 | T12 | A website reaches the API (CSRF, DNS rebinding) | Exact Host list; Origin and Fetch-Metadata checks; Strict cookie; request-key header; no CORS | Browser defects |
 | T13 | Another local user reaches the API, or captures the cookie through their own `127.0.0.1` server | Single-use launch token; cookie **and** port-scoped request key on every data route; rate-limited exchange | Same-user processes can read the terminal or memory |

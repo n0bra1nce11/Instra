@@ -5,6 +5,7 @@ package correlation
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"path"
@@ -71,6 +72,7 @@ type Result struct {
 	Evidence    []evidence.Evidence `json:"evidence"`
 	Counts      map[Outcome]int     `json:"counts"`
 	Limitations []string            `json:"limitations"`
+	Incomplete  string              `json:"incomplete,omitempty"` // why some predictions were not checked
 }
 
 // FromEvidence converts analysis evidence into predictions. Observations and
@@ -111,7 +113,26 @@ type engine struct {
 	bulk      map[Outcome]*summary
 	unseen    summary
 	conflicts int
+	work      int                 // changes judged for recursive operations
+	skipped   map[string]bool     // directories that were too expensive to judge
+	seen      map[Prediction]item // identical predictions are judged once
+	last      item
 }
+
+// item is the result for one prediction, before its own details are added.
+type item struct {
+	outcome Outcome
+	changes []int // the first ones, to refer to
+	total   int
+	conf    evidence.Confidence // the lowest of all changes
+	reason  string
+	text    string
+	limits  []string
+}
+
+// maxWork bounds the changes that are judged for all recursive operations. A
+// script can name the same large directory thousands of times.
+const maxWork = 10_000_000
 
 type summary struct {
 	n       int
@@ -138,9 +159,9 @@ func (s *summary) add(value, id, reason string) {
 }
 
 // Correlate relates predictions to a comparison result.
-func Correlate(preds []Prediction, d diff.Result, c Context) Result {
+func Correlate(ctx context.Context, preds []Prediction, d diff.Result, c Context) (Result, error) {
 	e := &engine{d: d, ctx: c, cb: snapshot.NewCover(c.Before), ca: snapshot.NewCover(c.After), byPath: map[string][]int{}, byPackage: map[string][]int{}, byUnit: map[string][]int{},
-		used: map[int]bool{}, bulk: map[Outcome]*summary{}}
+		used: map[int]bool{}, skipped: map[string]bool{}, seen: map[Prediction]item{}, bulk: map[Outcome]*summary{}}
 	e.res.Counts = map[Outcome]int{}
 	e.res.Limitations = []string{diff.Causation, "A match means that a prediction and a difference agree. It is not proof of the cause."}
 	for i, ch := range d.Changes {
@@ -156,12 +177,25 @@ func Correlate(preds []Prediction, d diff.Result, c Context) Result {
 	}
 	e.paths, e.unhashed = slices.Sorted(maps.Keys(e.byPath)), slices.Sorted(maps.Keys(d.NotCompared))
 	for _, p := range preds {
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+		key := p
+		key.EvidenceID = ""
+		if r, ok := e.seen[key]; ok {
+			e.emit(p, r)
+			continue
+		}
+		e.last = item{}
 		e.predict(p)
+		if p.Recursive && e.last.outcome != "" {
+			e.seen[key] = e.last
+		}
 	}
 	e.summaries()
 	e.unmatched()
 	evidence.AssignIDs(e.res.Evidence)
-	return e.res
+	return e.res, nil
 }
 
 // checkable lists the categories whose effect a snapshot could show.
@@ -254,12 +288,10 @@ func follow(p string, links, aliases map[string]string, final bool) (string, boo
 func writes(p Prediction) bool { return p.Effect == "create" || p.Effect == "modify" }
 
 func below(sorted []string, dir string) []string {
-	i, _ := slices.BinarySearch(sorted, dir+"/")
-	n := i
-	for n < len(sorted) && strings.HasPrefix(sorted[n], dir+"/") {
-		n++
-	}
-	return sorted[i:n]
+	dir = strings.TrimSuffix(dir, "/")
+	from, _ := slices.BinarySearch(sorted, dir+"/")
+	to, _ := slices.BinarySearch(sorted, dir+"0") // "0" follows "/"
+	return sorted[from:to]
 }
 
 func (e *engine) path(p Prediction) {
@@ -312,7 +344,14 @@ func (e *engine) path(p Prediction) {
 	for n, q := range places {
 		judge(q, false)
 		if p.Recursive && !slices.ContainsFunc(places[:n], func(x string) bool { return snapshot.Under(q, x) }) {
-			for _, k := range below(e.paths, q) {
+			inside := below(e.paths, q)
+			if e.work += len(inside); e.work > maxWork {
+				e.work -= len(inside) // smaller directories may still fit
+				e.skipped[q] = true
+				e.report(p, Insufficient, nil, "work_limit", "Too many operations on large directories were predicted, so this one was not compared.", notes...)
+				return
+			}
+			for _, k := range inside {
 				if !slices.Contains(places, k) {
 					judge(k, true)
 				}
@@ -577,10 +616,25 @@ func shown(p Prediction) string {
 }
 
 func (e *engine) report(p Prediction, o Outcome, changes []int, reason, explanation string, limits ...string) {
-	e.res.Counts[o]++
+	r := item{outcome: o, changes: changes[:min(len(changes), 100)], total: len(changes), conf: evidence.High, reason: reason, text: explanation, limits: limits}
 	for _, i := range changes {
 		e.used[i] = true // already reported here, so not listed again as unmatched
+		r.conf = evidence.MinConfidence(r.conf, e.d.Changes[i].Evidence.Confidence)
 	}
+	if e.d.Uneven || reason == notChecked {
+		r.conf = evidence.MinConfidence(r.conf, evidence.Medium)
+	}
+	if x, y := e.ctx.Before.Host, e.ctx.After.Host; x.HostID != y.HostID || x.UID != y.UID {
+		r.conf = evidence.Low // another computer or user says little about this one
+	}
+	e.last = r
+	e.emit(p, r)
+}
+
+func (e *engine) emit(p Prediction, r item) {
+	o, changes, reason, explanation, limits := r.outcome, r.changes, r.reason, r.text, slices.Clone(r.limits)
+	e.res.Counts[o]++
+	conf := evidence.MinConfidence(p.Confidence, r.conf)
 	if p.Bulk {
 		if o != Conflicting || e.conflicts >= maxConflicts {
 			s := e.bulk[o]
@@ -588,30 +642,22 @@ func (e *engine) report(p Prediction, o Outcome, changes []int, reason, explanat
 				s = &summary{conf: evidence.High}
 				e.bulk[o] = s
 			}
-			s.conf = evidence.MinConfidence(s.conf, p.Confidence)
-			if reason == notChecked {
-				s.conf = evidence.MinConfidence(s.conf, evidence.Medium)
-			}
+			s.conf = evidence.MinConfidence(s.conf, conf)
 			s.add(shown(p), "", reason)
 			return
 		}
 		e.conflicts++
 	}
-	conf := p.Confidence
 	var related []string
 	if p.EvidenceID != "" {
 		related = append(related, p.EvidenceID)
 	}
-	for _, i := range changes[:min(len(changes), 100)] {
-		conf = evidence.MinConfidence(conf, e.d.Changes[i].Evidence.Confidence)
+	for _, i := range changes {
 		related = append(related, e.d.Changes[i].Evidence.ID)
 	}
 	if o == NotObserved && p.Conditional {
 		conf = evidence.MinConfidence(conf, evidence.Medium)
 		limits = append(limits, "The script runs this operation only under certain conditions.")
-	}
-	if e.d.Uneven || reason == notChecked {
-		conf = evidence.MinConfidence(conf, evidence.Medium)
 	}
 	limits = slices.DeleteFunc(limits, func(s string) bool { return s == "" })
 	class, cert := evidence.Correlated, evidence.Inferred
@@ -624,8 +670,8 @@ func (e *engine) report(p Prediction, o Outcome, changes []int, reason, explanat
 			at[k] = v
 		}
 	}
-	if len(changes) > 1 {
-		at["matching_changes"] = strconv.Itoa(len(changes))
+	if r.total > 1 {
+		at["matching_changes"] = strconv.Itoa(r.total)
 	}
 	e.res.Evidence = append(e.res.Evidence, evidence.Evidence{Class: class, Category: "correlation." + string(o), Source: e.source(), Subject: evidence.Subject{Kind: p.Kind, Value: shown(p)},
 		Certainty: cert, Confidence: conf, Availability: evidence.Available, Explanation: explanation, Limitations: limits, Related: related, Attributes: at})
@@ -672,10 +718,27 @@ func (e *engine) summaries() {
 	}
 }
 
+func (e *engine) belowSkipped(p string) bool {
+	for {
+		if e.skipped[p] {
+			return true
+		}
+		up := path.Dir(p)
+		if up == p {
+			return false
+		}
+		p = up
+	}
+}
+
 func (e *engine) unmatched() {
-	extra := 0
+	extra, unknown := 0, 0
 	for i, c := range e.d.Changes {
 		if e.used[i] || c.Evidence.Class != evidence.Observed {
+			continue
+		}
+		if len(e.skipped) > 0 && c.Evidence.Subject.Kind == "path" && e.belowSkipped(c.Key) {
+			unknown++
 			continue
 		}
 		e.res.Counts[Unmatched]++
@@ -693,6 +756,9 @@ func (e *engine) unmatched() {
 			Certainty: evidence.Inferred, Confidence: evidence.MinConfidence(c.Evidence.Confidence, evidence.Medium), Availability: evidence.Available,
 			Explanation: "This difference does not match anything the artifact declares or was predicted to do.",
 			Limitations: []string{"It may be unrelated to the artifact, or the prediction may be incomplete."}, Related: []string{c.Evidence.ID}, Attributes: at})
+	}
+	if len(e.skipped) > 0 {
+		e.res.Incomplete = fmt.Sprintf("a limit was reached while predictions were compared: operations on %d large directories were not checked, and %d differences below them were not classified", len(e.skipped), unknown)
 	}
 	if extra > 0 {
 		e.res.Limitations = append(e.res.Limitations, fmt.Sprintf("%d further unmatched differences are counted but not listed individually.", extra))

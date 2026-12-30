@@ -587,3 +587,46 @@ func TestSimultaneousFirstStart(t *testing.T) {
 		}
 	}
 }
+
+// Deleted data must not stay readable in the database files. Fresh review
+// finding M-2.
+func TestDeletedDataIsErased(t *testing.T) {
+	s, dir := fresh(t)
+	kept := save(t, s, sample("KEPTWOMBAT", 50))
+	contains := func(text string) (n int) {
+		for _, name := range []string{"instra.db", "instra.db-wal"} {
+			b, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal(err)
+			}
+			n += strings.Count(string(b), text)
+		}
+		return n
+	}
+	var names []string
+	for i := range 3000 {
+		names = append(names, fmt.Sprintf("/opt/GONEWOMBAT-%05d", i))
+	}
+	sn := saveSnap(t, s, snap("GONEWOMBAT", names...))
+	var gone []string
+	for range 3 {
+		gone = append(gone, save(t, s, sample("GONEWOMBAT", 200)).ID)
+	}
+	if contains("GONEWOMBAT") == 0 {
+		t.Fatal("the test looks for text that is never stored readably")
+	}
+	for _, id := range gone {
+		if err := s.DeleteAssessment(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DeleteSnapshot(ctx, sn); err != nil {
+		t.Fatal(err)
+	}
+	if n := contains("GONEWOMBAT"); n > 0 {
+		t.Errorf("%d copies of deleted text are left", n)
+	}
+	if _, err := s.Assessment(ctx, kept.ID); err != nil || contains("KEPTWOMBAT") == 0 {
+		t.Error("other data was lost", err)
+	}
+}

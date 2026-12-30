@@ -126,19 +126,41 @@ Shell operation categories: `file.write`, `file.remove`, `dir.create`,
 - Relative targets resolve only against a literal, unconditional, top-level `cd`,
   and are then `inferred`. Otherwise the text is shown as written, with an unknown
   base directory, and cannot be used for path matching.
-- `$HOME` and `~` are kept symbolic as `~`, never expanded during analysis.
+- `$HOME` and `~` are kept symbolic as `~`, never expanded during analysis. If the
+  script sets `HOME`, its value is used where it is certain; in a child shell that
+  runs as another user, `~` is `unresolved`. A quoted `~` is a file name.
 - Wrappers (`sudo`, `doas`, `env`, `command`, `exec`, `nohup`, `xargs`,
   `timeout`) are unwrapped so the inner command is classified too. A literal
   string given to `sh -c`, `bash -c` or `eval` is parsed, at most 3 levels deep;
   a non-literal one is `dynamic.command`, unresolved.
-- `curl ... | sh` creates linked download and dynamic-command evidence.
+- Standard input is followed through pipes, redirections, here-documents, process
+  substitution, blocks, functions and wrappers. A shell that reads literal text
+  from the script is analysed; one that reads a file is `script.source`; one that
+  reads anything else is `dynamic.command`, linked to the download if there is one.
+  The same holds for Python, Perl, Ruby, Node.js, PHP and Lua, whose own code is
+  never analysed.
+- A credential is recognised by the variable or option that holds it. Its value is
+  never resolved into a target, and is removed wherever else it appears. Patterns
+  are the second layer.
+- Commands that act on another root directory (`chroot`, `--root`) are reported
+  below that root, or as `unresolved`; never as changes to this system.
+- A command either is known to change nothing or leaves evidence. A known tool used
+  in a way that is not understood is `process.invoke` with `unclassified=true`.
 - Heredoc and redirect targets are writes. Operations in functions, conditionals
   and loops carry `context` attributes; Instra does not claim they will run.
 - A syntax error does not discard what parsed before it: earlier statements are
   reported, and the unparsed remainder becomes `UNKNOWN` evidence with its line.
 
-Limits: 1 MiB per script, 20,000 evidence items, 10 s. Reaching a limit is
-reported as truncated analysis.
+Limits for each script: 1 MiB, 10 s, 1,000,000 commands (counting repeated analysis
+such as `find -exec`), 64 MiB of resolved argument text, 20,000 evidence items and
+48 MiB of evidence. Reaching one keeps the results so far, marks the analysis as
+truncated and names the limit. Cancelling gives no result. The limits are checked
+between steps; they are not enforced by the kernel (§17.7).
+
+**Coverage** is separate from the syntax status. It counts the commands examined,
+and those that were not understood: known only at run time, other scripts, other
+programs, unclassified uses, and unknown targets. Any of these, a syntax error or a
+limit makes the assessment incomplete, which `--strict` reports.
 
 ## 6. Debian package inspection
 
@@ -167,7 +189,8 @@ disk**. `dpkg-deb` is not called.
   measurement. Signatures are not verified, and the output says so.
 
 Limits: 512 MiB package, 4 GiB decompressed, 200,000 entries, 16 MiB for
-`control.tar`, 4 KiB per path, 120 s. All are configurable downwards; raising one
+`control.tar`, 4 KiB per path, 120 s for the whole package. Each maintainer
+script also has the budgets of §5, so one expensive script does not cost the rest. All are configurable downwards; raising one
 needs an explicit configuration value.
 
 ## 7. Snapshots

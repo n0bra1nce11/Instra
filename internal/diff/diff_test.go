@@ -313,3 +313,18 @@ func TestCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUnreadableLinkTargetIsUnknown(t *testing.T) {
+	l := func(kv ...string) snapshot.Item {
+		return f("/etc/l", append([]string{"type", "symlink", "sha256", ""}, kv...)...)
+	}
+	expect(t, compare(t, side("a", files(l("target", "/x")), nil), side("b", files(l("target_status", "denied")), nil)), "UNKNOWN file.link /etc/l")
+	expect(t, compare(t, side("a", files(l("target_status", "denied")), nil), side("b", files(l("target_status", "denied")), nil)), "UNKNOWN file.link /etc/l")
+}
+
+func TestUnstableFileSaysSo(t *testing.T) {
+	r := compare(t, side("a", files(f("/etc/a")), nil), side("b", files(f("/etc/a", "sha256", "", "hash", "unstable")), nil))
+	if e := r.Changes[0].Evidence; e.Attributes["reason"] != "unstable" || !strings.Contains(e.Explanation, "changing while it was read") {
+		t.Errorf("%+v", e)
+	}
+}

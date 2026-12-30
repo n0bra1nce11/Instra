@@ -49,6 +49,25 @@ Every statement Instra makes is an evidence item. The Go type is
   `analysis.syntax`, `analysis.unsupported`, `analysis.truncated`.
 - **Correlation:** `correlation.` followed by the outcome.
 
+## Coverage of a script
+
+`script.coverage`, and `coverage` of each maintainer script, say how much of the
+behaviour was understood. This is separate from `syntax`, which only says whether
+the text could be parsed.
+
+| Field | Counts |
+|---|---|
+| `commands` | simple commands examined, including repeated ones |
+| `recognized` | operations with a known target |
+| `unresolved` | operations whose target is not known |
+| `external` | other programs that would run (`process.invoke`) |
+| `unclassified` | known tools used in a way that is not understood (`attributes.unclassified`) |
+| `dynamic`, `sourced` | code only known at run time; other scripts |
+| `complete`, `reasons` | whether nothing of this is left open, and what is |
+
+`script.limit` names the limit that ended an analysis early. Assessments made
+before the release of 1.0.0 have no coverage; it is then shown as not recorded.
+
 ## Correlation outcomes
 
 | Outcome | Meaning |

@@ -14,8 +14,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: stable
-          check-latest: true
+          go-version-file: go.mod
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
@@ -26,7 +25,17 @@ jobs:
       - run: make check
       - run: make build
       - run: make audit
+      - name: Licence notices are current
+        run: scripts/notices.sh && git diff --exit-code THIRD_PARTY_NOTICES.txt
       - run: make release
+      - name: A second build gives the same archive
+        run: |
+          cp dist/SHA256SUMS "$RUNNER_TEMP/first"
+          git clone --quiet . "$RUNNER_TEMP/second"
+          cd "$RUNNER_TEMP/second"
+          (cd web && npm ci)
+          make release
+          cmp dist/SHA256SUMS "$RUNNER_TEMP/first"
       - run: make smoke
       - name: Browser tests
         run: CHROMIUM="$(command -v google-chrome || command -v chromium)" npm run e2e

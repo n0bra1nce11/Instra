@@ -106,11 +106,21 @@ func Render(w io.Writer, f Format, a assessment.Assessment, o Options) error {
 	return errors.New("unknown report format")
 }
 
+// Shorter names also occur as ordinary parts of paths and packages.
+const minName = 3
+
 // private returns a copy without host and user names, and with the home
 // directory shortened to "~" wherever it appears.
 func private(a assessment.Assessment) (assessment.Assessment, error) {
 	home, names := a.System.Home, [][2]string{{a.System.User, "[user]"}, {a.System.Hostname, "[host]"}}
 	a.System.Hostname, a.System.User, a.System.Home = "", "", ""
+	short := false
+	for _, n := range names {
+		short = short || n[0] != "" && len(n[0]) < minName
+	}
+	if short {
+		a.Limitations = append(slices.Clone(a.Limitations), "The user or host name is too short to be removed reliably. It can still appear in this report.")
+	}
 	raw, err := json.Marshal(a)
 	if err != nil {
 		return a, err
@@ -130,7 +140,7 @@ func private(a assessment.Assessment) (assessment.Assessment, error) {
 				v = re.ReplaceAllString(v, "~$1")
 			}
 			for _, n := range names {
-				if len(n[0]) > 2 && !generic(n[0], a.System.OS) {
+				if len(n[0]) >= minName && !generic(n[0], a.System.OS) {
 					v = replaceName(v, n[0], n[1])
 				}
 			}

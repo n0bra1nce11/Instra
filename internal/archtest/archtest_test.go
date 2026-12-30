@@ -206,7 +206,7 @@ func TestPipelineCannotHideFailures(t *testing.T) {
 		t.Error("make check does not run both test targets")
 	}
 	ci := read(".github/workflows/ci.yml")
-	for _, step := range []string{"make check", "make audit", "make release", "make smoke", "npm run e2e"} {
+	for _, step := range []string{"make check", "make audit", "make release", "make smoke", "npm run e2e", "scripts/notices.sh && git diff --exit-code", "cmp dist/SHA256SUMS"} {
 		if !strings.Contains(ci, step) {
 			t.Errorf("CI does not run %s", step)
 		}

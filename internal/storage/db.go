@@ -180,7 +180,7 @@ func lockDir(ctx context.Context, dir string) (unlock func(), err error) {
 }
 
 func connect(path string, limit int64, conns int) (*sql.DB, error) {
-	q := url.Values{"_txlock": {"immediate"}, "_pragma": {"busy_timeout(10000)", "auto_vacuum(2)", "journal_mode(WAL)", "foreign_keys(1)", "trusted_schema(0)",
+	q := url.Values{"_txlock": {"immediate"}, "_pragma": {"busy_timeout(10000)", "auto_vacuum(2)", "journal_mode(WAL)", "foreign_keys(1)", "trusted_schema(0)", "secure_delete(1)",
 		"journal_size_limit(" + strconv.Itoa(journalLimit) + ")", "max_page_count(" + strconv.FormatInt(limit/pageSize, 10) + ")"}}
 	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String())
 	if err != nil {
@@ -352,8 +352,8 @@ func (s *Store) Check(ctx context.Context) error {
 	return nil
 }
 
-// reclaim returns freed pages to the file system. Failure is harmless: the
-// pages are reused later.
+// reclaim returns freed pages to the file system, and empties the journal, which
+// still holds deleted data. Failure is harmless: the next deletion repeats it.
 func (s *Store) reclaim(ctx context.Context) {
 	rows, err := s.del.QueryContext(ctx, "PRAGMA incremental_vacuum")
 	if err != nil {
@@ -362,7 +362,7 @@ func (s *Store) reclaim(ctx context.Context) {
 	for rows.Next() { // the pragma frees one page per step
 	}
 	rows.Close()
-	_, _ = s.del.ExecContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)")
+	_, _ = s.del.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 }
 
 func pack(v any) ([]byte, error) {

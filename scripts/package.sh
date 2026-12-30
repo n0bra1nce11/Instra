@@ -4,6 +4,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 022
+# The bytes depend on the compiler, so releases always use the version in go.mod.
+GOTOOLCHAIN=$(sed -n 's/^toolchain //p' go.mod)
+export GOTOOLCHAIN
 version=$(sed -n 's/^var Version = "\(.*\)"/\1/p' internal/version/version.go)
 commit=$(git rev-parse --short=12 HEAD)
 if [ -n "$(git status --porcelain)" ]; then commit="$commit-modified"; echo "warning: the working tree has uncommitted changes" >&2; fi
