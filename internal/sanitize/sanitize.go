@@ -93,7 +93,11 @@ func DecodePath(s string) ([]byte, error) {
 	return out, nil
 }
 
-const secretName = `(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?|auth[_-]?key|license[_-]?key|jwt)`
+const secretName = `(?:pass(?:word|wd|phrase)?|secret[_-]?key|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|client[_-]?secret|credentials?|auth[_-]?key|license[_-]?key|(?:app|master|encryption|signing|session)[_-]?key|jwt)`
+
+// nameEnd matches what can follow such a word in the name of a setting that
+// holds the credential itself, unlike "_file" or "_url".
+const nameEnd = `(?:[_-](?:key|base|value|prod|production|staging|dev|development|test|v?[0-9]+))*`
 
 // quoted matches one value, quoted or not.
 const quoted = `(?:"[^"]*"|'[^']*'|[^\s'";&|]+)`
@@ -121,7 +125,8 @@ var redactions = []struct {
 	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*` + secretName + `[a-z0-9_]*=)` + quoted), "${1}" + Marker, [][]string{{"="}, secretWords}},
 	{regexp.MustCompile(`(?i)(\b[a-z0-9]+pw=)` + quoted), "${1}" + Marker, [][]string{{"pw="}}},
 	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*_(?:key|pwd|pw|pass|psk|auth)=)("[^"/~$]*"|'[^'/~$]*'|[^\s'"/~$;&|][^\s'";&|]*)`), "${1}" + Marker, [][]string{{"="}, {"_"}}},
-	{regexp.MustCompile(`(?i)(\b[a-z0-9_-]*` + secretName + `(?:[_-](?:key|base|value))*\\?["']?\s*:\s*)(\\"[^"\\]+\\"|"[^"]+"|'[^']+'|[^\s'",;{}\\]+)`), "${1}" + Marker, [][]string{{":"}, secretWords}},
+	{regexp.MustCompile(`(?i)(\b[a-z0-9_-]*` + secretName + nameEnd + `\\?["']?\s*:\s*)(\\"[^"\\]+\\"|"[^"]+"|'[^']+'|[^\s'",;{}\\]+)`), "${1}" + Marker, [][]string{{":"}, secretWords}},
+	{regexp.MustCompile(`(?i)(\b[a-z0-9_]*_(?:pwd|psk)\\?["']?\s*:\s*)(\\"[^"\\]+\\"|"[^"]+"|'[^']+'|[^\s'",;{}\\]+)`), "${1}" + Marker, [][]string{{":"}, {"_pwd", "_psk"}}},
 	{regexp.MustCompile(`((?:^|\s)(?:-u|-U|--user|--proxy-user)[ =]?['"]?[^\s:'"]+:)[^\s'"]+`), "${1}" + Marker, [][]string{{"-u"}, {":"}}},
 	// Settings in files, databases and services.
 	{regexp.MustCompile(`(?i)(\b[a-z0-9_.-]*` + secretName + `[a-z0-9_]*[ \t]+=[ \t]*|\b[a-z0-9_.-]*` + secretName + `[a-z0-9_]*[ \t]*=[ \t]+)` + quoted), "${1}" + Marker, [][]string{{"="}, secretWords}},
@@ -174,8 +179,8 @@ var substitution = func() map[byte]*regexp.Regexp {
 }()
 
 var (
-	wholeName   = `[a-z0-9_.-]*` + secretName + `(?:[_-][a-z0-9_]*)?`
-	placeholder = regexp.MustCompile(`(?i)^[^a-z0-9]*` + wholeName + `[^a-z0-9]*$`)
+	wholeName   = `[a-z0-9_.-]*` + secretName + nameEnd
+	placeholder = regexp.MustCompile(`(?i)^[^a-z0-9]*[a-z0-9_.-]*` + secretName + `(?:[_-][a-z0-9_]*)?[^a-z0-9:=]*$`)
 	setting     = regexp.MustCompile(`(?i)^((?:.*[^a-z0-9_.-])?` + wholeName + `\\?["']?(?:\s*[=:]\s*|\s+))(.+)$`)
 )
 
@@ -192,6 +197,9 @@ func substitutions(s string) string {
 			case p[3] == "" || strings.Contains(p[3], Marker):
 				return m
 			case placeholder.MatchString(p[2]):
+				if d == '/' && (m[0] == '/' || m[0] == '$') {
+					return m // a path such as /srv/s/token/x/
+				}
 				p[3] = Marker
 			default:
 				p[3] = setting.ReplaceAllString(p[3], "${1}"+Marker)

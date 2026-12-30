@@ -364,6 +364,16 @@ func TestCredentialsInSettings(t *testing.T) {
 		"sed -i 's/^password .*/password " + s + "/' /etc/x", "augtool set /files/etc/x/password " + s,
 		"DB_PASSWORD=\"" + s + "$X/\"\necho " + s + " > /opt/a",
 		"printf 'host=%s password=%s\\n' db.test " + s + " > /etc/x",
+		// R-34
+		"echo 'encryption_key: " + s + "' > /srv/x.yml", "echo 'encryption_key = " + s + "' > /srv/x.ini", "echo '\"encryption_key\": \"" + s + "\"' > /srv/x.json",
+		"echo \"'encryption_key' => '" + s + "',\" > /srv/x.php", "sed -i 's/^encryption_key: .*/encryption_key: " + s + "/' /srv/x.yml",
+		"cat > /srv/x.yml <<'E'\n  secretKey: " + s + "\nE", "cat > /srv/x.json <<'E'\n{\"secretKey\": \"" + s + "\"}\nE",
+		"cat > /srv/x.yml <<'E'\n  APP_KEY: " + s + "\nE", "cat > /srv/x.yml <<'E'\n  RAILS_MASTER_KEY: " + s + "\nE", "cat > /srv/x.yml <<'E'\n  MYSQL_PWD: " + s + "\nE",
+		"echo 'APP_KEY = " + s + "' > /srv/x", "echo 'master_key = \"" + s + "\"' > /srv/x.toml", "echo 'signing_key: " + s + "' > /srv/x",
+		"echo 'DB_PASSWORD_PROD: " + s + "' > /srv/x", "echo '\"db_password_prod\": \"" + s + "\"' > /srv/x", "echo 'secret_token_v2: " + s + "' > /srv/x",
+		"printf 'SECRET_KEY_BASE=%s\\n' " + s, "printf 'secret_key_base: %s\\n' " + s, "printf \"define('DB_PASSWORD', '%s');\\n\" " + s,
+		"printf \"'password' => '%s',\\n\" " + s, "printf -- 'password=%s\\n' " + s, "printf 'a=%d%% password=%s\\n' 1 " + s,
+		"sed '/x/s/^password = .*/password = " + s + "/' /etc/x",
 	} {
 		b, _ := json.Marshal(analyze(t, "#!/bin/bash\n"+script+"\n"))
 		if strings.Contains(string(b), s) {
@@ -382,6 +392,10 @@ func TestOrdinaryWordsAreNotCredentials(t *testing.T) {
 		{"host in a token", "HOST=example.test; TOKEN=\"$HOST$X\"; curl https://example.test/x", "net.download https://example.test/x explicit", ""},
 	})
 	for script, want := range map[string]string{
+		"rm -rf /opt/s/password/demoapp/x":                                                                               "/opt/s/password/demoapp/x",
+		"echo 'primary_key: id, public_key: abc' > /srv/x":                                                               "primary_key: id, public_key: abc",
+		"sed 's/token/systemd/' x\ncp a.service /etc/systemd/system/a.service":                                           "cp a.service /etc/systemd/system/a.service",
+		"sed -i 's|secret_file: .*|secret_file: /etc/demo/key|' /opt/x; touch /etc/demo/key":                             "\"value\":\"/etc/demo/key\"",
 		"apt-get install -y passwd systemd curl\ncp a.service /etc/systemd/system/a.service":                             "cp a.service /etc/systemd/system/a.service",
 		"sed -i 's/#PasswordAuthentication yes/PasswordAuthentication no/' /etc/ssh/sshd_config":                         "PasswordAuthentication no",
 		"sed -i 's/#PasswordAuthentication/PasswordAuthentication/' /etc/ssh/sshd_config\necho PasswordAuthentication x": "/PasswordAuthentication/",
@@ -402,6 +416,7 @@ func TestReviewedThirdTime(t *testing.T) {
 		{"background", both + " &\nufw disable", "process.invoke ufw", ""},
 		{"no target directory", "cp -rT rootfs /", "file.write (unknown files below /) unresolved", "/rootfs"},
 		{"pushd", "pushd /; tar xf /tmp/a.tar; popd", "file.write (unknown files below /) unresolved", ""},
+		{"pushd without change", "cd /opt/a; pushd -n /b; rm x", "file.remove", "/b/x"},
 		{"after popd", "cd /opt/a; pushd /srv; popd; touch x", "file.write", "/srv/x"},
 		{"optional value", "tar xf a.tgz --one-top-level -C /opt", "file.write /opt", "-C"},
 		{"listening shell", "nc -lz 22 -e /bin/sh", "process.invoke", ""},

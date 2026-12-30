@@ -177,8 +177,8 @@ func init() {
 		},
 		"pushd": func(w *walker, _ string, args []word, sc scope) {
 			w.known = true
-			_, pos := options(args, "", "", false)
-			if len(pos) != 1 || strings.HasPrefix(pos[0].text, "+") {
+			f, pos := options(args, "", "", false)
+			if len(pos) != 1 || f.has("n") || strings.HasPrefix(pos[0].text, "+") {
 				w.dir = cwd{}
 				return
 			}
