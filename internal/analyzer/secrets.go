@@ -123,7 +123,12 @@ func (w *walker) userinfo(v string) {
 }
 
 // credentialFormat matches the format of printf that writes a credential.
-var credentialFormat = regexp.MustCompile(`(?i)(?:pass(?:word|wd)?|secret|token|key|pw)["']?\s*[=: ]\s*["']?%s`)
+var credentialFormat = regexp.MustCompile(`(?i)(?:pass(?:word|wd)?|secret|token|key|pw)["']?\s*[=: ]\s*["']?$`)
+
+var formatVerb = regexp.MustCompile(`%[-+ 0#]*[0-9]*(?:\.[0-9]+)?[a-zA-Z]`)
+
+// ordinaryWord matches values that are more likely a host or a name.
+var ordinaryWord = regexp.MustCompile(`^[a-z.-]*$`)
 
 var substitution = regexp.MustCompile(`(?:^|[^A-Za-z\\])s([^\w\s\\])`)
 
@@ -133,7 +138,7 @@ func (w *walker) replacements(program string) {
 	seen := map[string]bool{}
 	for _, m := range substitution.FindAllStringSubmatch(program, 32) {
 		d := m[1]
-		if seen[d] {
+		if seen[d] || len(seen) == 4 {
 			continue
 		}
 		seen[d] = true
@@ -157,9 +162,19 @@ func (w *walker) noteLetters(name string, args []word) {
 	case len(args) < 2:
 	case name == "wpa_passphrase", (name == "mosquitto_passwd" || name == "htpasswd") && bundled("b"):
 		w.secret(args[len(args)-1].text)
-	case name == "printf" && credentialFormat.MatchString(args[0].text):
-		for _, a := range args[1:] {
-			w.secret(a.text)
+	case name == "augtool":
+		for i, a := range args[:len(args)-1] {
+			if positional.MatchString(a.text[strings.LastIndexByte(a.text, '/')+1:]) {
+				w.secret(args[i+1].text)
+			}
+		}
+	case name == "printf":
+		format, from := args[0].text, 0
+		for i, m := range formatVerb.FindAllStringIndex(format, len(args)-1) {
+			if v := args[i+1].text; credentialFormat.MatchString(format[from:m[0]]) && !locates("", v) {
+				w.secret(v)
+			}
+			from = m[1]
 		}
 	case name == "sed" || name == "gsed" || name == "perl" || name == "awk":
 		for _, a := range args {
@@ -235,7 +250,7 @@ func (w *walker) noteSecrets(args []word) {
 }
 
 // positional matches the name of a setting whose value is the next argument.
-var positional = regexp.MustCompile(`(?i)^(?:[a-z0-9_.-]*[_.-])?(?:password|passwd|psk)$`)
+var positional = regexp.MustCompile(`(?i)^(?:[a-z0-9_.-]*[_.-])?(?:password|psk)$`)
 
 // notePatterns remembers what a pattern removes from t, because it must not
 // appear anywhere else either.
@@ -281,12 +296,12 @@ func (u *unit) noteValues(a *syntax.Assign) {
 	}
 	for _, x := range words {
 		if v := plain(x); v != "" {
-			if !locates(a.Name.Value, v) {
+			if !locates(a.Name.Value, v) && (sensitiveName(a.Name.Value) || !ordinaryWord.MatchString(v)) {
 				u.secrets = append(u.secrets, v)
 			}
 			continue
 		}
-		path := false
+		path := true
 		var parts, names []string
 		syntax.Walk(x, func(n syntax.Node) bool { // literal parts around variables
 			switch n := n.(type) {
@@ -305,9 +320,9 @@ func (u *unit) noteValues(a *syntax.Assign) {
 			return true
 		})
 		for _, p := range parts {
-			path = path || relativePart.MatchString(p) || strings.HasSuffix(p, "/")
+			path = path && (relativePart.MatchString(p) || p == "/")
 		}
-		if path && len(names) > 0 {
+		if path && len(parts) > 0 {
 			continue // "$DIR/token" is a place
 		}
 		u.secrets = append(u.secrets, parts...)

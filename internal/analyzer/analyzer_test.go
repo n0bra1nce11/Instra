@@ -146,7 +146,8 @@ func TestWorkingDirectory(t *testing.T) {
 		{"for i in 1 2; do rm x; cd /b; done", "x", "relative_path"},
 		{"go() { cd /b; }\ncd /a\ngo\nrm x", "x", "relative_path"},
 		{"cd /a\nf() { rm x; }", "x", "relative_path"},
-		{"cd /a\npushd /b\nrm x", "x", "relative_path"},
+		{"cd /a\npushd /b\nrm x", "/b/x", "path"},
+		{"cd /a\npushd /b\npopd\nrm x", "x", "relative_path"},
 		{"cd /a && true\nrm x", "x", "relative_path"},
 	} {
 		r := analyze(t, tc.src)

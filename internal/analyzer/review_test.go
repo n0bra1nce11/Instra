@@ -343,3 +343,76 @@ func peakHeap(t *testing.T, f func()) uint64 {
 	<-done
 	return peak
 }
+
+// R-31: credentials in the settings of web applications, and in replacements
+// that another program runs.
+func TestCredentialsInSettings(t *testing.T) {
+	const s = "EXAMPLEvalue1"
+	for i, script := range []string{
+		"cat > /srv/wp-config.php <<'E'\ndefine('DB_PASSWORD', '" + s + "');\nE",
+		"echo \"define( 'AUTH_TOKEN' , '" + s + "' );\" >> /srv/x.php",
+		"sed -i \"s/define('DB_PASSWORD', '.*')/define('DB_PASSWORD', '" + s + "')/\" /srv/x.php",
+		"cat > /srv/x.php <<'E'\n  'password' => '" + s + "',\n  'user' => 'x',\nE",
+		"cat > /srv/x.php <<'E'\n$db['default']['password'] = '" + s + "';\nE",
+		"echo 'secret_key: " + s + "' > /etc/x.yml", "echo 'jwt_secret_key: " + s + "' > /etc/x.yml", "echo 'secret_key_base: " + s + "' > /etc/x.yml",
+		"sed -i 's/secret_key: .*/secret_key: " + s + "/' /etc/x.yml",
+		"docker exec c sed -i 's/^password = .*/password = " + s + "/' /etc/x",
+		"ssh host.test \"sed -i 's|^password = .*|password = " + s + "|' /etc/x\"",
+		"cat > /opt/x.sed <<'E'\ns#^db_password = .*#db_password = " + s + "#\nE",
+		"ex -sc '%s/password = .*/password = " + s + "/|x' /etc/x",
+		"sed -i 's/password_here/" + s + "/' /srv/x.php", "sed -i 's/__PASSWORD__/" + s + "/g' /srv/x", "sed -i 's/{{ password }}/" + s + "/' /srv/x",
+		"sed -i 's/^password .*/password " + s + "/' /etc/x", "augtool set /files/etc/x/password " + s,
+		"DB_PASSWORD=\"" + s + "$X/\"\necho " + s + " > /opt/a",
+		"printf 'host=%s password=%s\\n' db.test " + s + " > /etc/x",
+	} {
+		b, _ := json.Marshal(analyze(t, "#!/bin/bash\n"+script+"\n"))
+		if strings.Contains(string(b), s) {
+			t.Errorf("%d leaked by:\n%s\n%s", i, script, b)
+		}
+	}
+}
+
+// R-32: an ordinary word next to the name of a credential is not a credential.
+func TestOrdinaryWordsAreNotCredentials(t *testing.T) {
+	checkFacts(t, []factCase{
+		{"copy of passwd", "cp passwd backup1; mkdir /opt/backup1", "dir.create /opt/backup1 explicit", ""},
+		{"id", "id passwd demouser1; userdel demouser1", "account.change demouser1", ""},
+		{"place in printf", "printf 'key=%s\\n' /opt/demo/key; mkdir -p /opt/demo/key", "dir.create /opt/demo/key explicit", ""},
+		{"other value of printf", "printf 'host=%s password=%s\\n' demohost x; mkdir /opt/demohost", "dir.create /opt/demohost", ""},
+		{"host in a token", "HOST=example.test; TOKEN=\"$HOST$X\"; curl https://example.test/x", "net.download https://example.test/x explicit", ""},
+	})
+	for script, want := range map[string]string{
+		"apt-get install -y passwd systemd curl\ncp a.service /etc/systemd/system/a.service":                             "cp a.service /etc/systemd/system/a.service",
+		"sed -i 's/#PasswordAuthentication yes/PasswordAuthentication no/' /etc/ssh/sshd_config":                         "PasswordAuthentication no",
+		"sed -i 's/#PasswordAuthentication/PasswordAuthentication/' /etc/ssh/sshd_config\necho PasswordAuthentication x": "/PasswordAuthentication/",
+	} {
+		if b, _ := json.Marshal(analyze(t, "#!/bin/bash\n"+script+"\n")); !strings.Contains(string(b), want) {
+			t.Errorf("%q hides %q:\n%s", script, want, b)
+		}
+	}
+}
+
+// R-33: rests of the function, directory and option handling.
+func TestReviewedThirdTime(t *testing.T) {
+	const both = "if [ -n \"$B\" ]; then ufw() { :; }; else ufw() { :; }; fi"
+	checkFacts(t, []factCase{
+		{"nested if", "if [ -n \"$A\" ]; then " + both + "; fi\nufw disable", "process.invoke ufw", ""},
+		{"subshell", "( " + both + " )\nufw disable", "process.invoke ufw", ""},
+		{"case", "case $A in x) " + both + ";; esac\nufw disable", "process.invoke ufw", ""},
+		{"background", both + " &\nufw disable", "process.invoke ufw", ""},
+		{"no target directory", "cp -rT rootfs /", "file.write (unknown files below /) unresolved", "/rootfs"},
+		{"pushd", "pushd /; tar xf /tmp/a.tar; popd", "file.write (unknown files below /) unresolved", ""},
+		{"after popd", "cd /opt/a; pushd /srv; popd; touch x", "file.write", "/srv/x"},
+		{"optional value", "tar xf a.tgz --one-top-level -C /opt", "file.write /opt", "-C"},
+		{"listening shell", "nc -lz 22 -e /bin/sh", "process.invoke", ""},
+	})
+}
+
+func TestManyDelimitersAreCheap(t *testing.T) {
+	src := strings.Repeat("sed '"+strings.Repeat("s/a/b/;s|a|b|;s#a#b#;s,a,b,;s@a@b@;s~a~b~;s!a!b!;s%a%b%;s+a+b+;s=a=b=;s:a:b:;s;a;b;;s_a_b_;", 5)+"' x\n", 1800)
+	start := time.Now()
+	r := analyze(t, src)
+	if d := time.Since(start); r.Truncated || d > 5*time.Second {
+		t.Errorf("took %s, limit %q", d, r.Limit)
+	}
+}

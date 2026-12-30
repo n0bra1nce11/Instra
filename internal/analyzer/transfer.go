@@ -175,12 +175,12 @@ func netcat(w *walker, name string, args []word, sc scope) {
 	f, pos := options(args, "ecgGimopPqwxXsTIOV", `exec sh-exec lua-exec idle-timeout max-conns delay output hex-dump source-port source wait proxy proxy-type proxy-auth
 		allow allowfile deny denyfile ssl-cert ssl-key ssl-trustfile ssl-ciphers ssl-servername ssl-alpn`, false)
 	at := attrs{}
-	if f.has("z") {
-		w.known = true // it only asks whether a port is open
-		return
-	}
 	if f.has("e", "c", "exec", "sh-exec", "lua-exec") {
 		at["inline_code"] = "true"
+	}
+	if f.has("z") && len(at) == 0 {
+		w.known = true // it only asks whether a port is open
+		return
 	}
 	listens := f.has("l", "listen")
 	if len(at) > 0 || listens || len(pos) < 2 {
