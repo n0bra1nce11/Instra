@@ -92,6 +92,7 @@ type Script struct {
 	Syntax      analyzer.SyntaxStatus `json:"syntax"`
 	SyntaxError string                `json:"syntax_error,omitempty"`
 	Truncated   bool                  `json:"truncated,omitempty"`
+	Coverage    analyzer.Coverage     `json:"coverage"`
 }
 
 // Package is what a .deb declares about itself.
@@ -580,7 +581,7 @@ func (i *inspection) finish() error {
 				Subject: evidence.Subject{Kind: "maintainer_script", Value: name}, Certainty: evidence.Unresolved, Confidence: evidence.High, Availability: evidence.Unsupported,
 				Explanation: "This maintainer script could not be analysed (" + err.Error() + "). Its behaviour is unknown."})
 		default:
-			s.Dialect, s.Interpreter, s.Syntax, s.SyntaxError, s.Truncated = res.Dialect, res.Interpreter, res.Syntax, res.SyntaxError, res.Truncated
+			s.Dialect, s.Interpreter, s.Syntax, s.SyntaxError, s.Truncated, s.Coverage = res.Dialect, res.Interpreter, res.Syntax, res.SyntaxError, res.Truncated, res.Coverage
 			scripts = append(scripts, res.Evidence...)
 		}
 		p.Scripts = append(p.Scripts, s)

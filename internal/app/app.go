@@ -182,8 +182,11 @@ func (a *App) debian(ctx context.Context, r *assessment.Assessment, f *os.File) 
 	p.Evidence, p.Limitations = nil, nil
 	r.Package, r.Artifact = &p, &assessment.Artifact{Name: r.Title, Kind: assessment.Package, SHA256: p.SHA256, Size: p.Size}
 	for _, s := range p.Scripts {
-		if s.Syntax != analyzer.SyntaxOK || s.Truncated {
-			r.Reasons = append(r.Reasons, fmt.Sprintf("the maintainer script %s could not be analysed completely", s.Name))
+		if !s.Coverage.Recorded() { // it could not be read at all
+			r.Reasons = append(r.Reasons, fmt.Sprintf("the maintainer script %s could not be analysed", s.Name))
+		}
+		for _, why := range s.Coverage.Reasons {
+			r.Reasons = append(r.Reasons, "maintainer script "+s.Name+": "+why)
 		}
 	}
 	return nil
@@ -204,15 +207,7 @@ func (a *App) script(ctx context.Context, r *assessment.Assessment, f *os.File) 
 	sum := sha256.Sum256(src)
 	r.Kind, r.Evidence, r.Limitations = assessment.Script, res.Evidence, res.Limitations
 	r.Artifact = &assessment.Artifact{Name: r.Title, Kind: assessment.Script, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(src))}
-	switch {
-	case res.Syntax == analyzer.SyntaxUnsupported:
-		r.Reasons = append(r.Reasons, "the script's language is not supported")
-	case res.Syntax != analyzer.SyntaxOK:
-		r.Reasons = append(r.Reasons, "part of the script could not be parsed")
-	}
-	if res.Truncated {
-		r.Reasons = append(r.Reasons, "an analysis limit was reached")
-	}
+	r.Reasons = append(r.Reasons, res.Coverage.Reasons...)
 	res.Evidence, res.Limitations = nil, nil
 	r.Script = &res
 	return nil

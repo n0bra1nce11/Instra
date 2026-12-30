@@ -386,3 +386,23 @@ func FuzzControl(f *testing.F) {
 	f.Add([]byte(debtest.Control))
 	f.Fuzz(func(t *testing.T, data []byte) { _, _ = parseControl(context.Background(), data) })
 }
+
+// TestScriptBudgetsAreSeparate covers audit finding A-10: one expensive
+// maintainer script must not cost the rest of the package.
+func TestScriptBudgetsAreSeparate(t *testing.T) {
+	slow := "#!/bin/sh\nmkdir /opt/before\n" + strings.Repeat("find a b c d e f g h i j k l m n o p -exec ", 8) + "echo {} +\n"
+	p, err := inspect(t, debtest.Build(debtest.Spec{Scripts: map[string]string{"preinst": slow, "postinst": "#!/bin/sh\nmkdir /opt/after\n"}}), Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range p.Scripts {
+		if s.Truncated != (s.Name == "preinst") || s.Coverage.Complete != (s.Name == "postinst") {
+			t.Errorf("%s: truncated %t, coverage %+v", s.Name, s.Truncated, s.Coverage)
+		}
+	}
+	for _, d := range []string{"/opt/before", "/opt/after"} {
+		if ev(p, "dir.create", d) == nil {
+			t.Errorf("%s is missing", d)
+		}
+	}
+}

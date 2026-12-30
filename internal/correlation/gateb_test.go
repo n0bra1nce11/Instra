@@ -171,3 +171,17 @@ func TestConfigComponentCountsAsCoverage(t *testing.T) {
 	})
 	want(t, "config only", e, NotObserved, "")
 }
+
+// TestStopIsNotDisable covers audit finding A-13: stopping a service says
+// nothing about whether it starts again.
+func TestStopIsNotDisable(t *testing.T) {
+	unit := func(active, enabled string) items {
+		return items{snapshot.Services: {snapshot.Item{Key: "system:x.service", State: snapshot.Present, Attrs: map[string]string{"active": active, "enabled": enabled}}}}
+	}
+	p := pred("service.register", "unit", "x.service", attrs{"effect": "stop"})
+	want(t, "stopped", one(t, p, unit("active", "enabled"), unit("inactive", "enabled"), nil), Consistent, "")
+	want(t, "started", one(t, p, unit("inactive", "enabled"), unit("active", "enabled"), nil), Conflicting, "")
+	if e := one(t, p, unit("active", "enabled"), unit("active", "disabled"), nil); e.Attr("outcome") == string(Consistent) {
+		t.Error("disabling is not stopping")
+	}
+}

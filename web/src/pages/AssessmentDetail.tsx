@@ -10,6 +10,7 @@ import type {
   Coverage,
   PackageFile,
   PackageInfo,
+  ScriptCoverage,
 } from '../api/types'
 import { DataTable, type Column } from '../components/DataTable'
 import { EvidenceLedger, FindingCard, useSettled } from '../components/Evidence'
@@ -88,6 +89,11 @@ function Actions({ a }: { a: Assessment }) {
   )
 }
 
+function understood(c: ScriptCoverage | undefined) {
+  if (!c || (!c.complete && !c.reasons?.length)) return 'Not recorded'
+  return c.complete ? `Yes, all ${plural(c.commands, 'command')}` : 'Only in part'
+}
+
 function Content({ reply, a }: { reply: AssessmentReply; a: Assessment }) {
   const [, setParams] = useSearchParams()
   const findings = a.findings ?? []
@@ -130,6 +136,7 @@ function Content({ reply, a }: { reply: AssessmentReply; a: Assessment }) {
                   sentence(a.script.syntax) +
                     (a.script.syntax_error ? `: ${a.script.syntax_error}` : ''),
               ],
+              ['Behaviour understood', a.script && understood(a.script.coverage)],
               ['Lines', a.script && count(a.script.lines)],
             ]}
           />
@@ -281,7 +288,9 @@ function PackageView({ p }: { p: PackageInfo }) {
                     <li key={s.name}>
                       <span className="mono">{s.name}</span>:{' '}
                       {s.syntax === 'ok' && !s.truncated
-                        ? 'analysed'
+                        ? s.coverage?.reasons?.length
+                          ? `parsed, but ${s.coverage.reasons.join('; ')}`
+                          : 'analysed'
                         : `not fully analysed${s.syntax_error ? ` (${s.syntax_error})` : ''}`}
                       , {bytes(s.size)}
                     </li>
