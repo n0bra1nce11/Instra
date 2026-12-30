@@ -206,6 +206,14 @@ func (w *walker) write(a word, sc scope, extra attrs) {
 // startupDirs hold startup files directly, so a file copied there takes effect.
 var startupDirs = set("~", "/root", "/etc/skel", "/etc", "/etc/zsh", "/etc/profile.d", "~/.config/fish/conf.d")
 
+// systemParents contain directories whose files take effect by being there. A
+// tree of unknown files copied into them can change nearly anything.
+var systemParents = set("/", "/etc", "/etc/systemd", "/etc/ssh", "/etc/udev", "/etc/xdg", "/etc/skel", "/usr", "/usr/lib", "/usr/lib/systemd", "/usr/lib/udev",
+	"/usr/share", "/lib", "/lib/systemd", "/lib/udev", "/var", "/var/spool", "/root", "~", "~/.config", "~/.config/systemd", "~/.config/fish", "~/.ssh", "/root/.ssh")
+
+// copies lists tools that put a file into a directory if that is their target.
+var copies = set("cp", "mv", "install", "ln", "scp", "rsync", "sftp")
+
 // implied reports what writing t means besides the file itself. If t may be a
 // directory that receives a file, the file in it is judged instead.
 func (w *walker) implied(t target, sc scope, extra attrs) {
@@ -213,6 +221,17 @@ func (w *walker) implied(t target, sc scope, extra attrs) {
 	list := pathinfo.Categories(raw)
 	if len(list) == 0 && extra["child"] == "" && w.special(t, raw, sc, extra) {
 		return
+	}
+	if len(list) == 0 && (extra["recursive"] == "true" || copies[extra["via"]] && extra["child"] == "") {
+		d := raw
+		if c := extra["child"]; c != "" { // a named directory is copied into it
+			d = strings.TrimSuffix(raw, "/") + "/" + c
+		}
+		if systemParents[d] {
+			t.value, _ = sanitize.Path(d)
+			w.emit("file.write", t.kind, "(unknown files below "+t.value+")", evidence.Unresolved, sc, attrs{"effect": extra["effect"], "via": extra["via"]})
+			return
+		}
 	}
 	if name := extra["child"]; name != "" && len(list) == 0 && !strings.HasPrefix(raw, "/etc/init.d/") {
 		joined := strings.TrimSuffix(raw, "/") + "/" + name
@@ -238,7 +257,7 @@ func (w *walker) implied(t target, sc scope, extra attrs) {
 	if n, ok := strings.CutPrefix(raw, "/etc/init.d/"); ok && n != "" && !strings.Contains(n, "/") {
 		unit = n + ".service"
 	}
-	if unit == "" || t.cert == evidence.Unresolved {
+	if unit == "" {
 		return
 	}
 	if e := pathinfo.UnitEffect(raw); e != "" && e != "create" {
@@ -259,7 +278,7 @@ func (w *walker) special(t target, dir string, sc scope, extra attrs) bool {
 		w.emit(c, t.kind, t.value, evidence.Unresolved, sc, attrs{"effect": extra["effect"]})
 		found = true
 	}
-	if !found && pathinfo.UnitName(dir+"/x.service") != "" {
+	if !found && (dir == "/etc/init.d" || pathinfo.UnitName(dir+"/x.service") != "") {
 		w.emit("service.register", "unit", "(files in "+t.value+")", evidence.Unresolved, sc,
 			attrs{"effect": extra["effect"], "action": "write unit file", "manager": pathinfo.UnitManager(dir + "/x.service")})
 		found = true
@@ -351,14 +370,14 @@ func (w *walker) command(args []word, sc scope, from int) {
 		return
 	}
 	w.known = false
-	if fn := w.funcs[name]; fn != nil && !sc.noFuncs && (fn.defined || w.inFunc > 0) {
+	if fn := w.funcs[name]; fn != nil && !sc.noFuncs && (fn.passed || w.inFunc > 0) {
 		if fn.cd {
 			w.dir = cwd{}
 		}
 		if sc.in != nil && sc.in.fn == nil && len(w.calls) < 1000 {
 			w.calls = append(w.calls, inputCall{fn, sc.in})
 		}
-		if tool(name) == "" && fn.applies(sc) {
+		if tool(name) == "" && (fn.defined || w.inFunc > 0) && fn.applies(sc) {
 			w.known = true
 			return // the function body is analysed where it is defined
 		}
@@ -390,9 +409,7 @@ var inShell = set("eval", "trap", "alias", ".", "source")
 
 // applies reports whether a call certainly reaches the function.
 func (f *function) applies(sc scope) bool {
-	return f.certain && slices.ContainsFunc(f.owners, func(o string) bool {
-		return o == "" || slices.Contains(sc.tags, functionTag(o))
-	})
+	return f.certain && !f.removed && (f.owners[""] || slices.ContainsFunc(sc.tags, func(t string) bool { return f.owners[t] }))
 }
 
 func functionTag(name string) string {

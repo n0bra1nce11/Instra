@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -39,6 +40,7 @@ const (
 	journalLimit   = 64 << 20
 	maxDocument    = 1 << 30
 	defaultMaxSize = 2 << 30
+	busyTimeout    = "10000" // milliseconds
 )
 
 // Limits bounds the database file. Zero means the default.
@@ -50,6 +52,8 @@ type Store struct {
 	db, del *sql.DB // del may use the space reserved for deletion
 	dir     string
 	max     int64
+	// journal is set while the journal may still hold deleted data.
+	journal atomic.Bool
 }
 
 //go:embed migrations/*.sql
@@ -180,7 +184,7 @@ func lockDir(ctx context.Context, dir string) (unlock func(), err error) {
 }
 
 func connect(path string, limit int64, conns int) (*sql.DB, error) {
-	q := url.Values{"_txlock": {"immediate"}, "_pragma": {"busy_timeout(10000)", "auto_vacuum(2)", "journal_mode(WAL)", "foreign_keys(1)", "trusted_schema(0)", "secure_delete(1)",
+	q := url.Values{"_txlock": {"immediate"}, "_pragma": {"busy_timeout(" + busyTimeout + ")", "auto_vacuum(2)", "journal_mode(WAL)", "foreign_keys(1)", "trusted_schema(0)", "secure_delete(1)",
 		"journal_size_limit(" + strconv.Itoa(journalLimit) + ")", "max_page_count(" + strconv.FormatInt(limit/pageSize, 10) + ")"}}
 	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String())
 	if err != nil {
@@ -253,7 +257,13 @@ func (s *Store) write(ctx context.Context, db *sql.DB, f func(*sql.Tx) error) er
 	if err := f(tx); err != nil {
 		return explain(cancelled(ctx, err))
 	}
-	return explain(cancelled(ctx, tx.Commit()))
+	if err := tx.Commit(); err != nil {
+		return explain(cancelled(ctx, err))
+	}
+	if s.journal.Load() {
+		s.emptyJournal(ctx)
+	}
+	return nil
 }
 
 func cancelled(ctx context.Context, err error) error {
@@ -353,7 +363,7 @@ func (s *Store) Check(ctx context.Context) error {
 }
 
 // reclaim returns freed pages to the file system, and empties the journal, which
-// still holds deleted data. Failure is harmless: the next deletion repeats it.
+// still holds deleted data.
 func (s *Store) reclaim(ctx context.Context) {
 	rows, err := s.del.QueryContext(ctx, "PRAGMA incremental_vacuum")
 	if err != nil {
@@ -362,7 +372,27 @@ func (s *Store) reclaim(ctx context.Context) {
 	for rows.Next() { // the pragma frees one page per step
 	}
 	rows.Close()
-	_, _ = s.del.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	s.journal.Store(true)
+	s.emptyJournal(ctx)
+}
+
+// emptyJournal moves the journal into the database. A reader in another process
+// can prevent that; it is tried again after the next change, and SQLite does it
+// when the last process closes the database.
+func (s *Store) emptyJournal(ctx context.Context) {
+	c, err := s.del.Conn(ctx)
+	if err != nil {
+		return
+	}
+	defer c.Close()
+	if _, err := c.ExecContext(ctx, "PRAGMA busy_timeout(250)"); err != nil {
+		return
+	}
+	defer c.ExecContext(context.WithoutCancel(ctx), "PRAGMA busy_timeout("+busyTimeout+")") //nolint:errcheck // the next connection sets it again
+	var busy, pages, moved int
+	if err := c.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &pages, &moved); err == nil && busy == 0 {
+		s.journal.Store(false)
+	}
 }
 
 func pack(v any) ([]byte, error) {

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -628,5 +629,37 @@ func TestDeletedDataIsErased(t *testing.T) {
 	}
 	if _, err := s.Assessment(ctx, kept.ID); err != nil || contains("KEPTWOMBAT") == 0 {
 		t.Error("other data was lost", err)
+	}
+}
+
+// Another process that reads the database must not hold up a deletion for
+// long, and the journal is emptied once it can be.
+func TestReaderDelaysErasureOnlyBriefly(t *testing.T) {
+	s, dir := fresh(t)
+	gone := save(t, s, sample("GONEWOMBAT", 200)).ID
+	other := open(t, dir, Limits{})
+	tx, err := other.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := tx.QueryRow("SELECT count(*) FROM assessments").Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	start := time.Now()
+	if err := s.DeleteAssessment(ctx, gone); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("deleting took %v", d)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	save(t, s, sample("KEPT", 1))
+	for _, name := range []string{"instra.db", "instra.db-wal"} {
+		if b, _ := os.ReadFile(filepath.Join(dir, name)); strings.Contains(string(b), "GONEWOMBAT") {
+			t.Errorf("%s still holds deleted text", name)
+		}
 	}
 }

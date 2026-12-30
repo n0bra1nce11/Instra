@@ -18,6 +18,9 @@ inspected artifact. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
 
 - Static analysis can be evaded. Finding nothing does not mean software is safe.
 - A process running as your user can read or change Instra's data.
+- Time and memory limits are checked by Instra itself, not enforced by the kernel.
+- Deleting an assessment overwrites it in the database, but backups and drives can
+  keep copies.
 - A compromised kernel or browser defeats Instra.
-- Redaction knows common secret formats, not every secret. Snapshots and reports
+- Redaction knows common names and formats of secrets, not every secret. Snapshots and reports
   list file names: treat them as private.

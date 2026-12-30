@@ -523,6 +523,24 @@ describe('honest lists', () => {
     )
   })
 
+  it('does not deny a finding that is listed below', async () => {
+    serve({
+      'GET assessments/assessment-001/evidence': evidencePage,
+      'GET assessments/assessment-001': {
+        ...reply,
+        assessment: {
+          ...reply.assessment,
+          findings: (reply.assessment.findings ?? []).filter(
+            (f) => f.category === 'dynamic-behaviour',
+          ),
+        },
+      },
+    })
+    open('/assessments/assessment-001')
+    expect(await screen.findByText('No other rule matched.')).toBeVisible()
+    expect(screen.queryByText('No rule matched.')).toBeNull()
+  })
+
   it('shows how much of a script was understood', async () => {
     const show = (coverage: unknown) =>
       serve({

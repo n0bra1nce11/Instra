@@ -37,3 +37,7 @@ what it costs if the choice is wrong.
 | 29 | `stop` is an effect of its own | Stopping a service does not decide whether it starts again | None |
 | 30 | Development tools under `scripts/` may use the network and start processes; shipped packages may not | The benchmark must measure the real executable | A test proves that no shipped package imports them |
 | 31 | The words after an option that `curl` and `wget` do not document are not shown | They can be the value of a newer option, including a password | An address after such an option is `unresolved` |
+| 32 | A function hides a program only if it is certainly defined where the call is | One line could otherwise hide any command | A function defined in an `if` is also reported as a program |
+| 33 | Correlation judges at most 10 million differences for operations on whole directories | A hostile script could name a large directory thousands of times | Beyond it, operations are "insufficient" and the comparison is incomplete |
+| 34 | `authorized_keys` and SSH server settings belong to `access.rules` | They decide who can log in | None |
+| 35 | The release is built and published by a workflow that runs for version tags | It builds from the tagged commit on `main`, and no personal token is needed | A compromised GitHub account could publish |

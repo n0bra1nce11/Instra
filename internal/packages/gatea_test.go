@@ -59,14 +59,24 @@ func TestSensitiveLocationsAreDeclared(t *testing.T) {
 	}
 }
 
+// Four times the lines may take about four times as long; quadratic work takes
+// sixteen times. A fixed limit would depend on the machine and its load.
 func TestControlFieldIsLinear(t *testing.T) {
 	c := debtest.Control + strings.Repeat(" a\n", 340_000)
-	start := time.Now()
-	if _, err := inspect(t, debtest.Build(debtest.Spec{Compression: "gz", Control: c}), Limits{}); err != nil {
-		t.Fatal(err)
+	best := func(control string) time.Duration {
+		b, deb := time.Hour, debtest.Build(debtest.Spec{Compression: "gz", Control: control})
+		for range 2 {
+			start := time.Now()
+			if _, err := inspect(t, deb, Limits{}); err != nil {
+				t.Fatal(err)
+			}
+			b = min(b, time.Since(start))
+		}
+		return b
 	}
-	if d := time.Since(start); d > 3*time.Second {
-		t.Errorf("took %s", d)
+	small, large := best(c[:len(c)/4/3*3]), best(c)
+	if large > 9*small+20*time.Millisecond {
+		t.Errorf("a quarter took %s, all of it %s", small, large)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

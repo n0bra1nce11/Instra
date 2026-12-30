@@ -307,9 +307,12 @@ type unit struct {
 	ifs        bool
 	writes     map[string]int
 	decls      []decl
-	unset      map[string]bool // names given to unset
-	outer      *unit           // text around this one that runs in the same shell
+	unset      map[string]bool           // names given to unset
+	certain    map[*syntax.FuncDecl]bool // definitions that apply wherever they stand
+	outer      *unit                     // text around this one that runs in the same shell
 	secrets    []string
+	assigns    []*syntax.Assign
+	tainted    map[string]bool // variables that credentials are made of
 	// frozen means that the outer shell already expanded every variable that
 	// has a value here, as in an unquoted here-document.
 	frozen      bool
@@ -522,10 +525,11 @@ func (w *walker) stmt(s *syntax.Stmt, sc scope) {
 		if c.Name != nil {
 			fn := w.funcs[c.Name.Value]
 			if fn == nil {
-				fn = &function{certain: true, owners: []string{""}}
+				fn = &function{owners: map[string]bool{}}
 				w.funcs[c.Name.Value] = fn
 			}
-			fn.defined = true
+			fn.passed = true
+			fn.defined = fn.defined || w.unit.certain[c]
 			fn.cd = fn.cd || w.unit.cdNodes[c]
 			sc.in = &input{kind: "input of the function", fn: fn}
 			sc = sc.tag(functionTag(c.Name.Value))
