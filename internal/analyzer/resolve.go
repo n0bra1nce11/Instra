@@ -201,7 +201,7 @@ func (u *unit) note(n syntax.Node, stack []syntax.Node) {
 		}
 	case *syntax.IfClause:
 		if _, inner := stack[max(0, len(stack)-2)].(*syntax.IfClause); !inner {
-			u.noteBranches(x)
+			u.noteBranches(x, stack)
 		}
 	case *syntax.WordIter:
 		if x.Name != nil {
@@ -236,7 +236,10 @@ func (u *unit) note(n syntax.Node, stack []syntax.Node) {
 }
 
 // noteBranches finds functions that every branch of an if statement defines.
-func (u *unit) noteBranches(c *syntax.IfClause) {
+func (u *unit) noteBranches(c *syntax.IfClause, stack []syntax.Node) {
+	if !certainAt(stack) {
+		return
+	}
 	var all map[string][]*syntax.FuncDecl
 	complete := false
 	for n := c; n != nil; n = n.Else {
@@ -260,6 +263,23 @@ func (u *unit) noteBranches(c *syntax.IfClause) {
 	}
 }
 
+// certainAt reports whether the last node of stack always runs, in this shell,
+// when the function around it does.
+func certainAt(stack []syntax.Node) bool {
+	for _, n := range stack[:len(stack)-1] {
+		switch n := n.(type) {
+		case *syntax.Stmt:
+			if n.Background || n.Negated {
+				return false
+			}
+		case *syntax.Block, *syntax.FuncDecl:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // decl is one definition of a function.
 type decl struct {
 	name, owner string
@@ -268,18 +288,10 @@ type decl struct {
 }
 
 func declOf(x *syntax.FuncDecl, stack []syntax.Node) decl {
-	d := decl{name: x.Name.Value, node: x, certain: true}
+	d := decl{name: x.Name.Value, node: x, certain: certainAt(stack)}
 	for _, n := range stack[:len(stack)-1] {
-		switch n := n.(type) {
-		case *syntax.Stmt:
-			d.certain = d.certain && !n.Background && !n.Negated
-		case *syntax.Block:
-		case *syntax.FuncDecl:
-			if n.Name != nil {
-				d.owner = functionTag(n.Name.Value)
-			}
-		default:
-			d.certain = false
+		if n, ok := n.(*syntax.FuncDecl); ok && n.Name != nil {
+			d.owner = functionTag(n.Name.Value)
 		}
 	}
 	return d

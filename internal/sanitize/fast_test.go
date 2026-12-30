@@ -8,13 +8,14 @@ import (
 
 // redactPlain applies every pattern without the literal check.
 func redactPlain(s string) string {
+	s = substitutions(s)
 	for _, r := range redactions {
 		s = r.re.ReplaceAllString(s, r.repl)
 	}
 	return s
 }
 
-var fragments = strings.Split("-----BEGIN |RSA PRIVATE KEY-----|-----END PRIVATE KEY-----|PRIVATE KEY BLOCK|https://|user:pw@h|hooks.slack.com/services/|Discord.com/api/webhooks/|DISCORDAPP.COM/api/webhooks/|Authorization: |PROXY-Authorization:|X-Vault-Token: |x-a-auth:|?sig=|&key=|&auth=|?signature=|--password |--Token=|-passphrase |--oauth2-BEARER |PASSWORD=|my_token=|API_KEY=|apikey=|A_PWD=|b_psk=|c_pass=|\"credential\": |passwd: |access-key:|-u |-u|-U |--user |--proxy-user |--user=|a:b|mysql |mysqldump |sshpass |docker login |az login |useradd | -p| -p | -p=|ghp_|github_pat_|glpat-|AKIA|xoxb-|sk_live_|rk_test_|sk-|eyJ|abcdefghijklmnopqrstuvwxyz0123456789|ABCDEFGHIJKLMNOP|.|_|-| |\n|\"|'|\\|/|=|:|;|ſecret=|toKen=|é|/usr/share/x.txt|[redacted]", "|")
+var fragments = strings.Split("-----BEGIN |RSA PRIVATE KEY-----|-----END PRIVATE KEY-----|PRIVATE KEY BLOCK|https://|user:pw@h|hooks.slack.com/services/|Discord.com/api/webhooks/|DISCORDAPP.COM/api/webhooks/|Authorization: |PROXY-Authorization:|X-Vault-Token: |x-a-auth:|?sig=|&key=|&auth=|?signature=|--password |--Token=|-passphrase |--oauth2-BEARER |PASSWORD=|my_token=|API_KEY=|apikey=|A_PWD=|b_psk=|c_pass=|\"credential\": |passwd: |access-key:|-u |-u|-U |--user |--proxy-user |--user=|a:b|mysql |mysqldump |sshpass |docker login |az login |useradd | -p| -p | -p=|ghp_|github_pat_|glpat-|AKIA|xoxb-|sk_live_|rk_test_|sk-|eyJ|abcdefghijklmnopqrstuvwxyz0123456789|ABCDEFGHIJKLMNOP|.|_|-| |\n|\"|'|\\|/|=|:|;|ſecret=|toKen=|é|/usr/share/x.txt|s/|s'NAME' => '|', '|[redacted]", "|")
 
 func TestLiteralCheckChangesNothing(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
