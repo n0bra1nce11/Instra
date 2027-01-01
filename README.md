@@ -6,7 +6,7 @@ Instra is a local tool for Linux. It reads shell installers and Debian packages
 without running them, records read-only snapshots of your system, and compares
 them. Everything stays on your computer.
 
-![](docs/images/comparison.png)
+![The Instra workspace with two assessments, their findings and two snapshots](docs/images/overview.png)
 
 ```console
 $ instra inspect install.sh            # what could this script do?
@@ -16,6 +16,8 @@ $ instra snapshot create --name after --for assessment-001
 $ instra diff before after --against assessment-001
 $ instra ui                            # the same, in a browser
 ```
+
+![A comparison of two snapshots, related to the installer that was inspected before](docs/images/comparison.png)
 
 ## What you get
 
@@ -46,8 +48,8 @@ Download the archive and `SHA256SUMS` from the
 
 ```console
 $ sha256sum --check SHA256SUMS
-$ tar -xzf instra_1.0.0_linux_amd64.tar.gz
-$ install -D -m 0755 instra_1.0.0_linux_amd64/instra ~/.local/bin/instra
+$ tar -xzf instra_1.0.1_linux_amd64.tar.gz
+$ install -D -m 0755 instra_1.0.1_linux_amd64/instra ~/.local/bin/instra
 ```
 
 [docs/INSTALLATION.md](docs/INSTALLATION.md) covers building from source, updates

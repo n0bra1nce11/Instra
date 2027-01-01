@@ -4,7 +4,7 @@ package version
 import "runtime"
 
 // Version is the released version.
-var Version = "1.0.0"
+var Version = "1.0.1"
 
 // Commit is set by the linker.
 var Commit = "unknown"

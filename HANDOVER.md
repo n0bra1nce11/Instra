@@ -1,6 +1,6 @@
 # Handover
 
-Instra 1.0.0 was audited, corrected and reviewed again on branch `feat/v1`. The state of
+Instra was audited, corrected and reviewed again on branch `feat/v1`. The state of
 the release is on the [releases page](https://github.com/n0bra1nce11/Instra/releases).
 
 **Read first:** [docs/PROGRESS.md](docs/PROGRESS.md) for state,

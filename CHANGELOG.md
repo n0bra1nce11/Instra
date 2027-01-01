@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
 
 - The workspace says that a file is over the size limit, and how to raise it, instead of
   "Instra is not answering".
 - Packages compressed with xz are inspected faster: a package of 513 MiB took 47 s instead
   of 210 s. The file was read one byte at a time.
+- New pictures in the README.
 
 ## 1.0.0
 

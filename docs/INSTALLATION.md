@@ -6,13 +6,13 @@ need systemd. Without them, these parts are reported as unavailable.
 
 ## From a release archive
 
-Download `instra_1.0.0_linux_amd64.tar.gz` and `SHA256SUMS` from the
+Download `instra_1.0.1_linux_amd64.tar.gz` and `SHA256SUMS` from the
 [releases page](https://github.com/n0bra1nce11/Instra/releases) into one directory.
 
 ```console
 $ sha256sum --check SHA256SUMS
-$ tar -xzf instra_1.0.0_linux_amd64.tar.gz
-$ install -D -m 0755 instra_1.0.0_linux_amd64/instra ~/.local/bin/instra
+$ tar -xzf instra_1.0.1_linux_amd64.tar.gz
+$ install -D -m 0755 instra_1.0.1_linux_amd64/instra ~/.local/bin/instra
 $ instra doctor
 ```
 
